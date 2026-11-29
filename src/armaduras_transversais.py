@@ -7,8 +7,8 @@ ancoragem e acomodação devem ser verificados antes de uso executivo.
 from dataclasses import dataclass
 from math import ceil, floor, isfinite, pi
 
-BITOLAS_MM = (5.0, 6.3, 8.0, 10.0, 12.5)
-ESPACAMENTOS_CM = (5.0, 7.5, 10.0, 12.5, 15.0, 17.5, 20.0, 22.5, 25.0, 30.0)
+from .parametros_detalhamento import (BITOLAS_TRANSVERSAIS as BITOLAS_MM,
+                                      ESPACAMENTOS_ESTRIBOS as ESPACAMENTOS_CM)
 
 
 @dataclass(frozen=True)
@@ -73,8 +73,8 @@ def _escolher(asw, bitolas, espacamentos, ramos, espacamento_maximo_cm):
     return d, s, fornecida
 
 
-def propor_transversais(modelo, bitolas=BITOLAS_MM,
-                        espacamentos=ESPACAMENTOS_CM, ramos=2,
+def propor_transversais(modelo, bitolas=None,
+                        espacamentos=None, ramos=2,
                         espacamento_maximo_cm=20.0):
     """Uma proposta uniforme por trecho cheio, baseada no maior ASW_S local.
 
@@ -82,6 +82,12 @@ def propor_transversais(modelo, bitolas=BITOLAS_MM,
     dos elementos horizontais do eixo y=0 que pertencem ao intervalo.
     A primeira e última posições são preliminarmente colocadas nos limites.
     """
+    # Utiliza as alternativas do modelo, salvo substituição explícita.
+    if bitolas is None:
+        bitolas = getattr(modelo, 'bitolas_transversais', BITOLAS_MM)
+    if espacamentos is None:
+        espacamentos = getattr(modelo, 'espacamentos_estribos', ESPACAMENTOS_CM)
+
     if ramos < 2 or espacamento_maximo_cm <= 0:
         raise ValueError('Configuração de estribos inválida.')
     saida = []

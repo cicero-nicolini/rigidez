@@ -1,5 +1,9 @@
 """Modulação dos comprimentos das armaduras."""
 
+from math import ceil
+from warnings import warn
+from dataclasses import replace
+
 def comprimento_modulado(inicio_cm, fim_cm, limite_esquerdo_cm,
                           limite_direito_cm, modulo_cm=5.0):
     """Arredonda o comprimento para cima, ampliando a barra quando possível.
@@ -12,18 +16,16 @@ def comprimento_modulado(inicio_cm, fim_cm, limite_esquerdo_cm,
         modulo_cm: Módulo de comprimento, em centímetros.
 
     Returns:
-        Tupla (início, fim) com comprimento múltiplo do módulo.
+        Tupla (início, fim) com comprimento modulado, quando possível.
 
     Raises:
-        ValueError: Se o comprimento modular não couber nos limites.
+        ValueError: Se o comprimento original for inválido ou exceder os limites.
 
     Notes:
         O arredondamento é sempre para cima, preservando a extensão
         necessária por decalagem e ancoragem. Não comprova a viabilidade
         física da ancoragem nas regiões de apoio ou de abertura.
     """
-    from math import ceil
-
     inicio = float(inicio_cm)
     fim = float(fim_cm)
     minimo = float(limite_esquerdo_cm)
@@ -31,6 +33,9 @@ def comprimento_modulado(inicio_cm, fim_cm, limite_esquerdo_cm,
     comprimento = fim - inicio
     if comprimento <= 0:
         raise ValueError('Comprimento de armadura inválido.')
+
+    if inicio < minimo - 1e-6 or fim > maximo + 1e-6:
+        raise ValueError('Armadura original fora dos limites geométricos.')
 
     # Tolerância numérica evita arredondar 215,00000000001 para 220.
     comprimento_final = modulo_cm * ceil((comprimento - 1e-7) / modulo_cm)
@@ -41,17 +46,18 @@ def comprimento_modulado(inicio_cm, fim_cm, limite_esquerdo_cm,
     direita = min(adicional, max(0.0, maximo - fim))
     esquerda = adicional - direita
     if esquerda > max(0.0, inicio - minimo) + 1e-6:
-        raise ValueError(
+        warn(
             'Não há espaço para modular o comprimento da armadura '
-            f'de {comprimento:.3f} cm para {comprimento_final:.0f} cm.')
+            f'de {comprimento:.3f} cm para {comprimento_final:.0f} cm. '
+            'Comprimento original mantido.',
+            UserWarning, stacklevel=2)
+        return inicio, fim
 
     return inicio - esquerda, fim + direita
 
 
 def modular_armaduras(armaduras, limite_esquerdo_cm, limite_direito_cm):
     """Modula as coordenadas das barras e mantém seus demais atributos."""
-    from dataclasses import replace
-
     resultado = []
     for armadura in armaduras:
         inicio, fim = comprimento_modulado(

@@ -16,19 +16,40 @@ cargas = [
 ]
 
 modelo = ModeloFuros(
+    
+    # Parametros geométricos
     bw=30.0,
     h=80.0,
     l=1100.0,
-    furos=furos,
     ap1=40.0,
     ap2=40.0,
-    cargas=cargas,
+    
+    # Discretização estrutural
+    espacamento_maximo=20.0,
+    
+    # Aberturas
+    furos=furos,
+    
+    # Propriedades dos materiais
     fck=35.0,
     fyk=500.0,
     fywk=500.0,
+    
+    # Carregamentos
+    cargas=cargas,
+    
+    # Dimensionamento
     modelo=1,
+    α=90.0,
+    θ=30.0,
     cob=3.5,
-    espacamento_maximo=20.0,
+    
+    # Alternativas para o detalhamento
+    bitolas_longitudinais=(10.0, 12.5, 16.0, 20.0),
+    bitolas_transversais=(5.0, 6.3, 8.0, 10.0),
+    espacamentos_estribos=(5.0, 10.0, 15.0, 20.0),
+    
+    # Vinculação
     vinculacao_esquerda=1,
     vinculacao_direita=3
 )

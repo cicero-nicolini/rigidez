@@ -1,3 +1,5 @@
+from .parametros_detalhamento import (BITOLAS_LONGITUDINAIS, BITOLAS_TRANSVERSAIS,
+                                      ESPACAMENTOS_ESTRIBOS, validar_alternativas)
 from .cargas import normalizar_cargas, analisar_combinacoes, selecionar_esforcos
 import math
 from .vinculacoes import aplicar_vinculacao, validar_vinculacao
@@ -16,13 +18,19 @@ from .utilidades import print_vetor, print_matriz
 class Modelo:
     """Representa as propriedades e parâmetros referente ao objeto modelo."""
 
-    def __init__(self, bw:float, h:float, l:float, lf:float, a:float, b:float, c:float, ap1:float, ap2:float, w:float = None, fck:float = None, fyk:float = None, fywk:float = None, modelo:int = 1, α:float = 90.0, θ:float = 30.0, αE:float = 1.0, cob:float = 3.5, espacamento_maximo:float = None, vinculacao_esquerda:int = 1, vinculacao_direita:int = 2, cargas=None, beta_t:float = 1.0) -> None:
+    def __init__(self, bw:float, h:float, l:float, lf:float, a:float, b:float, c:float, ap1:float, ap2:float, w:float = None, fck:float = None, fyk:float = None, fywk:float = None, modelo:int = 1, α:float = 90.0, θ:float = 30.0, αE:float = 1.0, cob:float = 3.5, espacamento_maximo:float = None, vinculacao_esquerda:int = 1, vinculacao_direita:int = 2, cargas=None, beta_t:float = 1.0,
+                 bitolas_longitudinais:tuple[float, ...] = BITOLAS_LONGITUDINAIS,
+                 bitolas_transversais:tuple[float, ...] = BITOLAS_TRANSVERSAIS,
+                 espacamentos_estribos:tuple[float, ...] = ESPACAMENTOS_ESTRIBOS) -> None:
         """
         Instancia um objeto da classe Modelo
 
 
         Args:
 
+            bitolas_longitudinais: diâmetros disponíveis para armadura resistente (mm)
+            bitolas_transversais: diâmetros disponíveis para estribos (mm)
+            espacamentos_estribos: espaçamentos nominais disponíveis (cm)
             bw: largura viga
             h: altura da viga
             cob: distância da face do concreto ao centroide da armadura longitudinal (cm)
@@ -49,6 +57,11 @@ class Modelo:
                 e um elemento nos demais trechos (malha original).
                 As barras de seção fictícia nunca são subdivididas.
         """
+
+        # Alternativas para o pré-detalhamento das armaduras
+        self.bitolas_longitudinais = validar_alternativas(bitolas_longitudinais, 'bitolas_longitudinais')
+        self.bitolas_transversais = validar_alternativas(bitolas_transversais, 'bitolas_transversais')
+        self.espacamentos_estribos = validar_alternativas(espacamentos_estribos, 'espacamentos_estribos')
 
         if any(v is None for v in (fck, fyk, fywk)):
             raise ValueError("Informe fck, fyk e fywk.")

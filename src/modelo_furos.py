@@ -6,6 +6,8 @@ fictícias do modelo de abertura única.
 import math
 from typing import Iterable, Sequence
 
+from .parametros_detalhamento import (BITOLAS_LONGITUDINAIS, BITOLAS_TRANSVERSAIS,
+                                      ESPACAMENTOS_ESTRIBOS, validar_alternativas)
 from .furo import Furo
 from .vinculacoes import aplicar_vinculacao, validar_vinculacao
 from .no import No
@@ -30,12 +32,18 @@ class ModeloFuros:
                  espacamento_maximo:float | None = 20.0,
                  imprimir_resultados:bool = False,
                  vinculacao_esquerda:int = 1, vinculacao_direita:int = 2,
-                 cargas:Sequence[dict] | None = None) -> None:
+                 cargas:Sequence[dict] | None = None,
+                 bitolas_longitudinais:tuple[float, ...] = BITOLAS_LONGITUDINAIS,
+                 bitolas_transversais:tuple[float, ...] = BITOLAS_TRANSVERSAIS,
+                 espacamentos_estribos:tuple[float, ...] = ESPACAMENTOS_ESTRIBOS) -> None:
         """
         Instancia o modelo estrutural e realiza a análise e o dimensionamento.
 
         Args:
 
+            bitolas_longitudinais: diâmetros disponíveis para armadura resistente (mm)
+            bitolas_transversais: diâmetros disponíveis para estribos (mm)
+            espacamentos_estribos: espaçamentos nominais disponíveis (cm)
             bw: largura da viga (cm)
             h: altura da viga (cm)
             l: comprimento entre faces internas dos apoios (cm)
@@ -66,6 +74,11 @@ class ModeloFuros:
         """
 
         # Parâmetros de entrada e validação
+        # Alternativas para o pré-detalhamento das armaduras
+        self.bitolas_longitudinais = validar_alternativas(bitolas_longitudinais, 'bitolas_longitudinais')
+        self.bitolas_transversais = validar_alternativas(bitolas_transversais, 'bitolas_transversais')
+        self.espacamentos_estribos = validar_alternativas(espacamentos_estribos, 'espacamentos_estribos')
+
         if any(v is None for v in (fck, fyk, fywk)):
             raise ValueError("Informe fck, fyk e fywk.")
         self.vinculacao_esquerda = validar_vinculacao(vinculacao_esquerda)

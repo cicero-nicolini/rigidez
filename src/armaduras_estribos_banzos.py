@@ -27,13 +27,19 @@ class EstribosBanzo:
 
 
 def propor_estribos_banzos(modelo, primeira_posicao=3,
-                           bitolas=BITOLAS_MM, espacamentos=ESPACAMENTOS_CM,
+                           bitolas=None, espacamentos=None,
                            ramos=2, espacamento_maximo_cm=20.0,
                            cobrimento_esquematico_cm=3.5):
     """Escolhe uma posição E# por banzo, com base no máximo ASW_S.
 
     Não verifica os critérios normativos de detalhamento executivo.
     """
+    # Utiliza as alternativas do modelo, salvo substituição explícita.
+    if bitolas is None:
+        bitolas = getattr(modelo, 'bitolas_transversais', BITOLAS_MM)
+    if espacamentos is None:
+        espacamentos = getattr(modelo, 'espacamentos_estribos', ESPACAMENTOS_CM)
+
     resultado = []
     numero = primeira_posicao
     for indice, xa, xb, inferior, superior in _zonas(modelo):
