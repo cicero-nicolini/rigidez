@@ -205,7 +205,8 @@ class ModeloFuros:
 
         # Criação das barras e aplicação das cargas
         for inicio, fim in zip(nos_trecho, nos_trecho[1:]):
-            barra = Barra(len(self.barras) + 1, inicio, fim, sec, concreto, aco)
+            barra = Barra(len(self.barras) + 1, inicio, fim, sec, concreto, aco,
+                          modelo=self.modelo, α=self.α, θ=self.θ)
             barra.ficticia = ficticia
             self.barras.append(barra)
             barra.carregada = bool(carregado)
@@ -282,7 +283,7 @@ class ModeloFuros:
         """Gera os materiais, as seções, os nós e as barras da viga."""
 
         # Materiais e seções transversais
-        concreto = Concreto(self.fck, self.αE)
+        concreto = Concreto(self.fck, αE=self.αE)
         aco = Aco(self.fyk, self.fywk)
         secao_cheia = self._criar_secao(self.h, concreto)
         secao_rigida = Secao('retangular', 100.0, 100.0,

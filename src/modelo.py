@@ -116,7 +116,7 @@ class Modelo:
         aplicar_vinculacao(self.nos[9], self.vinculacao_direita)
 
         # Definição dos materiais para uma seção de concreto armado
-        concreto = Concreto(self.fck, self.αE)
+        concreto = Concreto(self.fck, αE=self.αE)
         aco = Aco(self.fyk, self.fywk)
 
         # Definição da seção transversal
@@ -182,7 +182,8 @@ class Modelo:
             nos_trecho.append(no_fim)
             for no_i, no_j in zip(nos_trecho[:-1], nos_trecho[1:]):
                 barra = Barra(len(self.barras) + 1, no_i, no_j,
-                              secao, concreto, aco)
+                              secao, concreto, aco,
+                              modelo=self.modelo, α=self.α, θ=self.θ)
                 barra.ficticia = (secao is secao4)
                 self.barras.append(barra)
                 if indice_trecho == 2:
