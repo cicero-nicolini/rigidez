@@ -2,26 +2,106 @@
 import math
 
 
-def normalizar_cargas(cargas=None, w=None):
+def normalizar_cargas(cargas=None, w=None, comprimento=None):
+    """Valida cargas uniformes antigas e cargas parciais lineares.
+
+    Args:
+
+        cargas: lista de dicionários de carregamento
+        w: intensidade uniforme para compatibilidade
+        comprimento: vão livre da viga (cm)
+
+    Returns:
+
+        Lista de carregamentos normalizados.
+
+    Raises:
+
+        ValueError: dados inválidos ou carga fora do vão livre.
+    """
     if cargas is None:
         if w is None:
             raise ValueError("Informe cargas ou w (compatibilidade).")
         cargas = [{"nome": "Carga distribuída", "w": w, "gamaf": 1.4}]
     if not isinstance(cargas, (list, tuple)) or not cargas:
         raise ValueError("cargas deve ser uma lista não vazia.")
+
     resultado = []
     for i, item in enumerate(cargas, 1):
         if not isinstance(item, dict):
             raise TypeError(f"Carga {i}: esperado dicionário.")
-        nome = str(item.get("nome", f"Carga {i}"))
+        parcial = any(k in item for k in ('a', 'lw', 'w1', 'w2'))
+        if parcial and 'w' in item:
+            raise ValueError(f"Carga {i}: use w ou a, lw, w1 e w2, sem misturar.")
+        campos = ('a', 'lw', 'w1', 'w2', 'gamaf') if parcial else ('w', 'gamaf')
         try:
-            intensidade = float(item["w"])
-            fator = float(item["gamaf"])
-        except (KeyError, ValueError, TypeError) as exc:
-            raise ValueError(f"Carga {i}: informe w e gamaf numéricos.") from exc
-        if not math.isfinite(intensidade) or not math.isfinite(fator) or fator < 0:
-            raise ValueError(f"Carga {i}: w e gamaf devem ser finitos; gamaf >= 0.")
-        resultado.append({"nome": nome, "w": intensidade, "gamaf": fator})
+            dados = {k: float(item[k]) for k in campos}
+        except (KeyError, ValueError, TypeError, OverflowError) as exc:
+            raise ValueError(f"Carga {i}: informe {', '.join(campos)} numéricos.") from exc
+        if not all(math.isfinite(v) for v in dados.values()) or dados['gamaf'] < 0:
+            raise ValueError(f"Carga {i}: valores finitos e gamaf >= 0 são necessários.")
+        if parcial:
+            a, lw = dados['a'], dados['lw']
+            if a < 0 or lw <= 0 or not math.isfinite(a + lw) or (comprimento is not None and a + lw > comprimento + 1e-9):
+                raise ValueError(f"Carga {i}: intervalo deve estar dentro do vão livre e lw > 0.")
+        resultado.append({'nome': str(item.get('nome', f'Carga {i}')), **dados})
+    return resultado
+
+
+def distribuir_cargas(modelo, majoradas:bool = False) -> list:
+    """Distribui a resultante das ações lineares sobre as barras carregadas.
+
+    Args:
+
+        modelo: modelo de viga com cargas normalizadas
+        majoradas: aplica os coeficientes de ponderação quando verdadeiro
+
+    Returns:
+
+        Lista de carregamentos locais, sem sobreposição de intervalos.
+    """
+    from .carregamento_distribuido import Carregamento_distribuido
+
+    resultado = []
+    for barra in modelo.barras:
+        if not barra.carregada:
+            continue
+        xi = barra.noi.x
+        segmentos = []
+        for carga in modelo.cargas:
+            fator = carga['gamaf'] if majoradas else 1.0
+            if 'w' in carga:
+                segmentos.append((0.0, barra.L, carga['w']*fator, carga['w']*fator))
+                continue
+
+            # Transforma a origem na face interna para o eixo do apoio.
+            origem = modelo.ap1/2.0 + carga['a'] - xi
+            a = max(0.0, origem)
+            b = min(barra.L, origem + carga['lw'])
+            if b - a <= 1e-9:
+                continue
+            k = (carga['w2'] - carga['w1'])/carga['lw']
+            segmentos.append((a, b, fator*(carga['w1'] + k*(a-origem)),
+                                     fator*(carga['w1'] + k*(b-origem))))
+
+        # Divide nos limites de cada ação e soma apenas ações concomitantes.
+        pontos = sorted({x for a, b, _, _ in segmentos for x in (a, b)})
+        for a, b in zip(pontos, pontos[1:]):
+            if b-a <= 1e-9:
+                continue
+            meio = (a+b)/2.0
+            w1 = w2 = 0.0
+            for c, d, q1, q2 in segmentos:
+                if c <= meio <= d:
+                    k = (q2-q1)/(d-c)
+                    w1 += q1+k*(a-c)
+                    w2 += q1+k*(b-c)
+            if w1 == 0.0 and w2 == 0.0:
+                continue
+            lw = min(b-a, barra.L-a)
+            if a+lw > barra.L:
+                lw = math.nextafter(lw, 0.0)
+            resultado.append(Carregamento_distribuido(a, lw, w1, w2, barra))
     return resultado
 
 
@@ -88,22 +168,17 @@ def analisar_combinacoes(modelo, imprimir=False):
     o de cálculo em resultados_calculo. Dimensionamento usa gamaf=1.
     """
     import numpy as np
-    from .carregamento_distribuido import Carregamento_distribuido
-
     p = modelo.portico
     modelo.resultados_caracteristicos = {}
     modelo.resultados_calculo = {}
-    for chave, intensidade in (("caracteristicos", modelo.wk), ("calculo", modelo.wd)):
+    for chave in ("caracteristicos", "calculo"):
         for barra in modelo.barras:
             barra.fepl[:] = 0
             barra.fep[:] = 0
-        modelo.carregamentos = []
-        for barra in modelo.barras:
-            if getattr(barra, "carregada", False):
-                carga = Carregamento_distribuido(0, barra.L, intensidade, intensidade, barra)
-                modelo.carregamentos.append(carga)
-                carga.calcula_fepl()
-                carga.calcula_fep()
+        modelo.carregamentos = distribuir_cargas(modelo, chave == "calculo")
+        for carga in modelo.carregamentos:
+            carga.calcula_fepl()
+            carga.calcula_fep()
         iteracoes = analisar_rigidez_banzos(modelo)
         resultado = {
             "iteracoes": iteracoes,

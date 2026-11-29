@@ -8,7 +8,6 @@ from .concreto import Concreto
 from .aco import Aco
 from .secao import Secao
 from .barra import Barra
-from .carregamento_distribuido import Carregamento_distribuido
 from .estrutura import Estrutura
 from .furo import Furo
 from matplotlib.collections import LineCollection
@@ -84,10 +83,10 @@ class Modelo:
         self.c = c
         self.ap1 = ap1
         self.ap2 = ap2
-        self.cargas = normalizar_cargas(cargas, w)
-        self.wk = sum(c["w"] for c in self.cargas)
-        self.wd = sum(c["w"] * c["gamaf"] for c in self.cargas)
-        self.w = self.wk  # intensidade característica para visualização
+        self.cargas = normalizar_cargas(cargas, w, self.l)
+        self.wk = sum(c["w"] for c in self.cargas) if all("w" in c for c in self.cargas) else None
+        self.wd = sum(c["w"] * c["gamaf"] for c in self.cargas) if self.wk is not None else None
+        self.w = self.wk  # intensidade uniforme legada; None para cargas parciais
         self.fck = fck
         self.fyk = fyk
         self.fywk = fywk
@@ -204,12 +203,7 @@ class Modelo:
                 elif indice_trecho == 3:
                     superior.append(barra)
                 barra.carregada = bool(carregado)
-                if carregado:
-                    carga = Carregamento_distribuido(
-                        0.0, barra.L, self.w, self.w, barra)
-                    self.carregamentos.append(carga)
-                    carga.calcula_fepl()
-                    carga.calcula_fep()
+
 
         self.banzos_furos = [(furo, tuple(inferior), tuple(superior))]
         self.portico = Estrutura(self.nos, self.barras)

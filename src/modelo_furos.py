@@ -15,7 +15,6 @@ from .concreto import Concreto
 from .aco import Aco
 from .secao import Secao
 from .barra import Barra
-from .carregamento_distribuido import Carregamento_distribuido
 from .estrutura import Estrutura
 from .utilidades import print_vetor
 from .cargas import normalizar_cargas, analisar_combinacoes, selecionar_esforcos
@@ -85,10 +84,10 @@ class ModeloFuros:
         self.vinculacao_direita = validar_vinculacao(vinculacao_direita)
         self.bw, self.h, self.l = float(bw), float(h), float(l)
         self.ap1, self.ap2 = float(ap1), float(ap2)
-        self.cargas = normalizar_cargas(cargas, w)
-        self.wk = sum(c["w"] for c in self.cargas)
-        self.wd = sum(c["w"] * c["gamaf"] for c in self.cargas)
-        self.w = self.wk  # intensidade característica para visualização
+        self.cargas = normalizar_cargas(cargas, w, self.l)
+        self.wk = sum(c["w"] for c in self.cargas) if all("w" in c for c in self.cargas) else None
+        self.wd = sum(c["w"] * c["gamaf"] for c in self.cargas) if self.wk is not None else None
+        self.w = self.wk  # intensidade uniforme legada; None para cargas parciais
         self.fck, self.fyk, self.fywk = fck, fyk, fywk
         self.modelo, self.α, self.θ, self.αE = modelo, α, θ, αE
         self.cob = float(cob)
@@ -223,12 +222,7 @@ class ModeloFuros:
             barra.ficticia = ficticia
             self.barras.append(barra)
             barra.carregada = bool(carregado)
-            if carregado:
-                carga = Carregamento_distribuido(0.0, barra.L,
-                                                 self.w, self.w, barra)
-                self.carregamentos.append(carga)
-                carga.calcula_fepl()
-                carga.calcula_fep()
+
 
     def _criar_banzos(self, f:Furo, atual:No, secao_cheia:Secao,
                       secao_rigida:Secao, concreto:Concreto, aco:Aco) -> No:

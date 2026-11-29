@@ -39,7 +39,7 @@ class Carregamento_distribuido:
         rb = (self.lw*(s1 * wm + s2 * wd ))/(20.0*L**3)
         ra = self.lw*wm-rb
         mb = -(self.lw*(s3*wm+s4*wd))/(120.0*L*L)
-        ma = -mb+rb*L-self.a*self.lw*wm-(self.lw*self.lw*(2.0*self.w2+self.w1))/6.0
+        ma = -mb-rb*L+self.a*self.lw*wm+(self.lw*self.lw*(2.0*self.w2+self.w1))/6.0
         
         self.barra.fepl[1] += ra
         self.barra.fepl[2] += ma

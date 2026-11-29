@@ -10,9 +10,33 @@ furos = [
 ]
 
 cargas = [
-    {"nome": "Peso próprio", "w": 0.15, "gamaf": 1.40},
-    {"nome": "Revestimento", "w": 0.15, "gamaf": 1.40},
-    {"nome": "Sobrecarga", "w": 0.15, "gamaf": 1.50},
+    # Peso próprio
+    {
+        "nome": "Peso próprio",
+        "w": 0.20,
+        "gamaf": 1.40
+    },
+
+    # Sobrecarga uniforme parcial
+    {
+        "nome": "Sobrecarga",
+        "a": 100.0,
+        "lw": 300.0,
+        "w1": 0.15,
+        "w2": 0.15,
+        "gamaf": 1.50
+    },
+
+    # Carregamento trapezoidal
+    {
+        "nome": "Carga trapezoidal",
+        "a": 450.0,
+        "lw": 400.0,
+        "w1": 0.10,
+        "w2": 0.25,
+        "gamaf": 1.40
+    }
+
 ]
 
 modelo = ModeloFuros(
@@ -63,7 +87,7 @@ visualizacao.desenhar_geometria(
     mostrar_numeros_nos=False,
     mostrar_numeros_barras=False,
     mostrar_apoios=True,
-    mostrar_cargas_distribuidas=False,
+    mostrar_cargas_distribuidas=True,
     mostrar_forcas_nodais=False,
     mostrar_momentos_nodais=False,
     mostrar_deformada=False,

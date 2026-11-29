@@ -377,6 +377,7 @@ class Visualizacao:
         import numpy as np
 
         # Cargas distribuídas: flechas com pontas na barra e linha de origem.
+        maior_distribuida = max((max(abs(c.w1), abs(c.w2)) for c in carregamentos if hasattr(c, "lw")), default=1.0) or 1.0
         for carga in carregamentos:
             barra = carga.barra
             p = np.array([barra.noi.x, barra.noi.y], float)
@@ -389,7 +390,7 @@ class Visualizacao:
                                  max(3, int(carga.lw / max(extensao*.035, 1e-9))+1))
                 valores = [float(carga.w1)+(float(carga.w2)-float(carga.w1))*
                            (x-carga.a)/carga.lw for x in xs]
-                maior = max(max(abs(v) for v in valores), 1e-12)
+                maior = maior_distribuida
                 origens = []
                 for x, w in zip(xs, valores):
                     pos = p+x*t
@@ -720,7 +721,7 @@ class Visualizacao:
         import numpy as np
         from matplotlib.widgets import CheckButtons, Button, Slider
 
-        area = fig.add_axes([.79, .34, .20, .63])
+        area = fig.add_axes([.79, .40, .20, .57])
         area.set_title('Exibir', fontsize=10, loc='left')
         nomes = [
             'Geometria da viga', 'Modelo estrutural', 'Nós', 'Números dos nós',
@@ -743,8 +744,11 @@ class Visualizacao:
             spine.set_visible(False)
 
         def atualizar_valores():
-            """Exibe valores somente dos diagramas ativos."""
+            """Exibe valores somente dos diagramas e carregamentos ativos."""
             mostrar = estados['Valores']
+            for artista in grupos['Valores das cargas distribuídas']:
+                artista.set_visible(mostrar and estados['Cargas distribuídas'])
+
             momento_ativo = mostrar and estados['Momento fletor']
             for artista in grupos['Valores dos momentos']:
                 artista.set_visible(momento_ativo)
@@ -770,7 +774,9 @@ class Visualizacao:
         def atualizar_visibilidade_escalas():
             """Mostra apenas as escalas dos diagramas habilitados."""
             for nome_diagrama, eixo_escala in eixos_escalas.items():
-                eixo_escala.set_visible(bool(estados[nome_diagrama]))
+                visivel = (any(estados[n] for n in nome_diagrama)
+                           if isinstance(nome_diagrama, tuple) else estados[nome_diagrama])
+                eixo_escala.set_visible(bool(visivel))
 
         def atualizar_visibilidade_escalonamento():
             """Mostra os controles N1/N2 apenas com a armadura longitudinal."""
@@ -802,7 +808,7 @@ class Visualizacao:
         # sua visibilidade conforme os checkboxes preservados, sem
         # precisar clicar novamente em "Valores".
         atualizar_valores()
-        area_reset = fig.add_axes([.80, .265, .17, .055])
+        area_reset = fig.add_axes([.80, .335, .17, .045])
         reset = Button(area_reset, 'Restaurar vista')
 
         def restaurar(_):
@@ -863,6 +869,9 @@ class Visualizacao:
                                 *artistas_alertas_apoios):
                     artista.set_visible(visivel)
 
+                for controle in self._controles:
+                    if isinstance(controle, Slider) and controle.label.get_text() == 'Valores':
+                        atualizar_textos(controle.val)
                 fig.canvas.draw_idle()
 
             controle_n1.on_changed(alterar_escalonamento)
@@ -872,6 +881,54 @@ class Visualizacao:
             atualizar_visibilidade_escalonamento()
 
         if mostrar_controles_escala:
+            # Escalas gráficas independentes dos carregamentos e dos textos.
+            area_cargas = fig.add_axes([.85, .285, .11, .018])
+            eixos_escalas[('Cargas distribuídas', 'Forças nodais',
+                          'Momentos nodais')] = area_cargas
+            controle_cargas = Slider(area_cargas, 'Cargas', 0.1, 5.0,
+                                      valinit=1.0, valfmt='%.2f')
+
+            def atualizar_cargas(fator):
+                """Amplifica os carregamentos mantendo seus pontos de aplicação."""
+                def ponto(base, original):
+                    return tuple(b + fator * (o - b) for b, o in zip(base, original))
+
+                for tipo, artista, *dados in self._artistas_escala_cargas:
+                    if tipo == 'seta':
+                        base, origem, fim, tamanho = dados
+                        artista.set_positions(ponto(base, origem), ponto(base, fim))
+                        artista.set_mutation_scale(tamanho * fator)
+                    elif tipo == 'linha':
+                        bases, originais = dados
+                        p1, p2 = [ponto(b, o) for b, o in zip(bases, originais)]
+                        artista.set_data([p1[0], p2[0]], [p1[1], p2[1]])
+                    elif tipo == 'texto':
+                        artista.xy = ponto(*dados)
+                    elif tipo == 'arco':
+                        artista.width = artista.height = 2 * dados[0] * fator
+                    elif tipo == 'offset':
+                        artista.set_position(tuple(v * fator for v in dados[0]))
+                fig.canvas.draw_idle()
+
+            controle_cargas.on_changed(atualizar_cargas)
+            self._controles.append(controle_cargas)
+
+            area_valores = fig.add_axes([.85, .250, .11, .018])
+            eixos_escalas['Valores'] = area_valores
+            controle_valores = Slider(area_valores, 'Valores', 0.5, 3.0,
+                                       valinit=1.0, valfmt='%.2f')
+
+            def atualizar_textos(fator):
+                """Ajusta as fontes dos textos da plotagem sem alterar os valores."""
+                for texto in ax.texts:
+                    if not hasattr(texto, '_tamanho_fonte_original'):
+                        texto._tamanho_fonte_original = texto.get_fontsize()
+                    texto.set_fontsize(texto._tamanho_fonte_original * fator)
+                fig.canvas.draw_idle()
+
+            controle_valores.on_changed(atualizar_textos)
+            self._controles.append(controle_valores)
+
             area_escala_m = fig.add_axes([.82, .215, .14, .020])
             eixos_escalas['Momento fletor'] = area_escala_m
             slider_m = Slider(area_escala_m, 'M', 0.0, 5.0,
@@ -1217,6 +1274,7 @@ class Visualizacao:
 
         grupos = self._desenhar_modelo_estrutural(ax, barras, nos, tam_apoio, xmax, xmin, xs, ys)
 
+        self._artistas_escala_cargas = []
         cargas = self._desenhar_cargas_distribuidas(ax, escala, grupos)
 
         self._desenhar_cargas_nodais(ax, escala, grupos, nos)
@@ -1337,6 +1395,10 @@ class Visualizacao:
             visivel = estados.get(nome, False)
             for artista in artistas:
                 artista.set_visible(visivel)
+
+        # Os valores das cargas dependem de ambos os estados, mesmo sem controles.
+        for artista in grupos['Valores das cargas distribuídas']:
+            artista.set_visible(estados['Valores'] and estados['Cargas distribuídas'])
 
         margem_x = max(dx * 0.025, escala * 0.015)
         margem_y = max(dy * 0.15, escala * 0.065)
@@ -1510,7 +1572,8 @@ class Visualizacao:
         # GRUPOS DE ARTISTAS E MODELO ESTRUTURAL
         # ------------------------------------------------------------------
         grupos = {'Modelo estrutural': [], 'Nós': [], 'Números dos nós': [], 'Números das barras': [],
-                  'Apoios': [], 'Cargas distribuídas': [], 'Forças nodais': [], 'Momentos nodais': []}
+                  'Apoios': [], 'Cargas distribuídas': [], 'Forças nodais': [], 'Momentos nodais': [],
+                  'Valores das cargas distribuídas': []}
 
         for barra in barras:
             xi, yi = barra.noi.x, barra.noi.y
@@ -1632,6 +1695,8 @@ class Visualizacao:
 
         cargas = getattr(self.modelo, 'carregamentos', [])
         segmentos = []
+        registros = getattr(self, '_artistas_escala_cargas', [])
+        maior = max((max(abs(c.w1), abs(c.w2)) for c in cargas if hasattr(c, "lw")), default=1.0) or 1.0
 
         cor_carga = '#b83280'
         comprimento_seta = escala * 0.045
@@ -1682,7 +1747,7 @@ class Visualizacao:
                 y = yi + ey * s
 
                 sinal = 1 if w > 0 else -1
-                altura = comprimento_seta * sinal
+                altura = comprimento_seta * w / maior
 
                 origem = (x + nx * altura, y + ny * altura)
 
@@ -1697,6 +1762,7 @@ class Visualizacao:
 
                 ax.add_patch(seta)
                 grupos['Cargas distribuídas'].append(seta)
+                registros.append(('seta', seta, (x, y), origem, (x, y), 9))
 
             # Linha que une as origens das setas.
             w_ini = intensidade(inicio)
@@ -1707,8 +1773,8 @@ class Visualizacao:
                 y = yi + ey * s
                 sinal = 1 if w > 0 else -1
                 return (
-                    x + nx * comprimento_seta * sinal,
-                    y + ny * comprimento_seta * sinal
+                    x + nx * comprimento_seta * w / maior,
+                    y + ny * comprimento_seta * w / maior
                 )
 
             p1 = ponto_externo(inicio, w_ini)
@@ -1722,69 +1788,71 @@ class Visualizacao:
                 zorder=3
             )
             grupos['Cargas distribuídas'].append(linha)
+            registros.append(('linha', linha, ((xi + ex * inicio, yi + ey * inicio),
+                                                (xi + ex * fim, yi + ey * fim)), (p1, p2)))
 
-            # Dados para agrupar as etiquetas das cargas.
-            if abs(carga.w1 - carga.w2) < 1e-10:
-                segmentos.append({
-                    'x': (xi + xj) / 2,
-                    'y': (yi + yj) / 2,
-                    'valor': carga.w1,
-                    'nx': nx,
-                    'ny': ny
-                })
-            else:
-                xm = (p1[0] + p2[0]) / 2
-                ym = (p1[1] + p2[1]) / 2
-                etiqueta = ax.annotate(
-                    f'q: {carga.w1:g} a {carga.w2:g}',
-                    (xm, ym),
-                    xytext=(0, 9),
-                    textcoords='offset points',
-                    ha='center',
-                    fontsize=8,
-                    color=cor_carga
-                )
-                grupos['Cargas distribuídas'].append(etiqueta)
+            # Registra os limites e intensidades reais de cada segmento.
+            segmentos.append({
+                'inicio': (xi + ex * inicio, yi + ey * inicio),
+                'fim': (xi + ex * fim, yi + ey * fim),
+                'w1': w_ini,
+                'w2': w_fim,
+                'inclinacao': (w_fim - w_ini) / (fim - inicio),
+                'normal': (nx, ny)
+            })
 
-        # Agrupa etiquetas de cargas uniformes em faixas horizontais.
-        # Uma etiqueta por faixa de mesma intensidade e orientação.
-        grupos_etiquetas = {}
+        # Agrupa segmentos contíguos, colineares e com a mesma lei de carga.
+        # A ordenação pela projeção no eixo local independe da ordem das barras.
+        from math import isclose, hypot
+
+        segmentos.sort(key=lambda s: (
+            round(s['normal'][0], 8), round(s['normal'][1], 8),
+            round(sum(a * b for a, b in zip(s['inicio'], s['normal'])), 8),
+            s['inicio'][0] * s['normal'][1] - s['inicio'][1] * s['normal'][0]
+        ))
+        faixas = []
 
         for seg in segmentos:
-            chave = (
-                round(seg['y'], 5),
-                round(seg['valor'], 8),
-                round(seg['nx'], 5),
-                round(seg['ny'], 5)
-            )
-            grupos_etiquetas.setdefault(chave, []).append(seg)
+            anterior = faixas[-1] if faixas else None
+            if (anterior is not None
+                    and hypot(*(a - b for a, b in zip(anterior['fim'], seg['inicio']))) <= 1e-7
+                    and hypot(*(a - b for a, b in zip(anterior['normal'], seg['normal']))) <= 1e-8
+                    and isclose(anterior['w2'], seg['w1'], rel_tol=1e-8, abs_tol=1e-10)
+                    and isclose(anterior['inclinacao'], seg['inclinacao'], rel_tol=1e-8, abs_tol=1e-10)):
+                anterior['fim'] = seg['fim']
+                anterior['w2'] = seg['w2']
+            else:
+                faixas.append(seg.copy())
 
-        for chave, itens in grupos_etiquetas.items():
-            xmedio = sum(s['x'] for s in itens) / len(itens)
-            ymedio = sum(s['y'] for s in itens) / len(itens)
-            valor = itens[0]['valor']
+        # Uma etiqueta central para cargas uniformes e duas nas extremidades
+        # para cargas variáveis, inclusive triangulares.
+        for faixa in faixas:
+            nx, ny = faixa['normal']
+            w1, w2 = faixa['w1'], faixa['w2']
+            if isclose(w1, w2, rel_tol=1e-8, abs_tol=1e-10):
+                centro = tuple((a + b) / 2 for a, b in zip(faixa['inicio'], faixa['fim']))
+                pontos = [(centro, w1, 'center')]
+            else:
+                pontos = [(faixa['inicio'], w1, 'left'),
+                          (faixa['fim'], w2, 'right')]
 
-            nx = itens[0]['nx']
-            ny = itens[0]['ny']
-            sinal = 1 if valor > 0 else -1
-
-            posicao = (
-                xmedio + nx * sinal * comprimento_seta * 1.25,
-                ymedio + ny * sinal * comprimento_seta * 1.25
-            )
-
-            etiqueta = ax.annotate(
-                f'q = {valor:g}',
-                posicao,
-                fontsize=9,
-                fontweight='bold',
-                color=cor_carga,
-                ha='center',
-                va='center',
-                zorder=5
-            )
-
-            grupos['Cargas distribuídas'].append(etiqueta)
+            for (x, y), valor, alinhamento in pontos:
+                altura = comprimento_seta * valor / maior
+                sinal = 1 if valor >= 0 else -1
+                etiqueta = ax.annotate(
+                    f'{valor:.3f}'.rstrip('0').rstrip('.'),
+                    (x + nx * altura, y + ny * altura),
+                    xytext=(nx * sinal * 2, ny * sinal * 2),
+                    textcoords='offset points',
+                    fontsize=9,
+                    fontweight='bold',
+                    color=cor_carga,
+                    ha=alinhamento,
+                    va='bottom' if ny * sinal >= 0 else 'top',
+                    zorder=5
+                )
+                grupos['Valores das cargas distribuídas'].append(etiqueta)
+                registros.append(('texto', etiqueta, (x, y), etiqueta.xy))
 
         return cargas
 
@@ -1822,6 +1890,9 @@ class Visualizacao:
                                    textcoords='offset points', fontsize=8,
                                    color='#198754', ha='center')
                 grupos['Forças nodais'].append(anot)
+                self._artistas_escala_cargas.extend((
+                    ('seta', seta, (no.x, no.y), origem, (no.x, no.y), 12),
+                    ('texto', anot, (no.x, no.y), origem)))
             if abs(no.Mz) > 1e-12:
                 raio = escala*.027
                 arco = Arc((no.x,no.y), 2*raio, 2*raio, theta1=25, theta2=315,
@@ -1844,6 +1915,11 @@ class Visualizacao:
                                    xytext=(12,15), textcoords='offset points',
                                    fontsize=8, color='#b8860b')
                 grupos['Momentos nodais'].append(anot)
+                self._artistas_escala_cargas.extend((
+                    ('arco', arco, raio),
+                    ('seta', seta, (no.x, no.y),
+                     (ponta[0]-tang[0]*raio*.35, ponta[1]-tang[1]*raio*.35), ponta, 11),
+                    ('offset', anot, (12, 15))))
 
 
     def _desenhar_momento_fletor(self, ax, barras, cargas, decalagem_automatica, escala, fig, grupos) -> tuple:
