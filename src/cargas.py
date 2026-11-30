@@ -30,6 +30,20 @@ def normalizar_cargas(cargas=None, w=None, comprimento=None):
     for i, item in enumerate(cargas, 1):
         if not isinstance(item, dict):
             raise TypeError(f"Carga {i}: esperado dicionário.")
+        concentrada = any(k in item for k in ('Fx', 'Fy', 'Mz'))
+        if concentrada:
+            if any(k in item for k in ('w', 'lw', 'w1', 'w2')):
+                raise ValueError(f'Carga {i}: não misture cargas distribuídas e concentradas.')
+            try:
+                dados = {k: float(item[k]) for k in ('a', 'gamaf')}
+                dados.update({k: float(item.get(k, 0.0)) for k in ('Fx', 'Fy', 'Mz')})
+            except (KeyError, TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(f'Carga {i}: dados concentrados inválidos.') from exc
+            if (not all(math.isfinite(v) for v in dados.values()) or dados['gamaf'] < 0
+                    or dados['a'] < 0 or (comprimento is not None and dados['a'] > comprimento)):
+                raise ValueError(f'Carga {i}: posição ou intensidade inválida.')
+            resultado.append({'nome': str(item.get('nome', f'Carga {i}')), **dados})
+            continue
         parcial = any(k in item for k in ('a', 'lw', 'w1', 'w2'))
         if parcial and 'w' in item:
             raise ValueError(f"Carga {i}: use w ou a, lw, w1 e w2, sem misturar.")
@@ -69,6 +83,8 @@ def distribuir_cargas(modelo, majoradas:bool = False) -> list:
         xi = barra.noi.x
         segmentos = []
         for carga in modelo.cargas:
+            if 'Fx' in carga:
+                continue
             fator = carga['gamaf'] if majoradas else 1.0
             if 'w' in carga:
                 segmentos.append((0.0, barra.L, carga['w']*fator, carga['w']*fator))
@@ -103,6 +119,40 @@ def distribuir_cargas(modelo, majoradas:bool = False) -> list:
                 lw = math.nextafter(lw, 0.0)
             resultado.append(Carregamento_distribuido(a, lw, w1, w2, barra))
     return resultado
+
+
+def pontos_discretizacao(modelo, ni, nj, quantidade:int, carregado:bool) -> list:
+    """Retorna frações internas da barra, incluindo posições de cargas nodais."""
+    pontos = [k / quantidade for k in range(1, quantidade)]
+    if carregado:
+        for carga in modelo.cargas:
+            if 'Fx' not in carga:
+                continue
+            x = modelo.ap1 / 2.0 + carga['a']
+            if ni.x + 1e-9 < x < nj.x - 1e-9:
+                t = (x - ni.x) / (nj.x - ni.x)
+                pontos = [p for p in pontos if abs(p-t)*(nj.x-ni.x) > 1e-9]
+                pontos.append(t)
+    return sorted(pontos)
+
+
+def aplicar_cargas_nodais(modelo, majoradas:bool = False) -> None:
+    """Aplica forças globais nos nós carregados, priorizando o banzo superior."""
+    for no in modelo.nos:
+        no.Fx = no.Fy = no.Mz = 0.0
+    candidatos = {n.num: n for b in modelo.barras if b.carregada for n in (b.noi, b.noj)}
+    for carga in modelo.cargas:
+        if 'Fx' not in carga:
+            continue
+        x = modelo.ap1 / 2.0 + carga['a']
+        nos = [n for n in candidatos.values() if abs(n.x-x) <= 1e-8]
+        if not nos:
+            raise ValueError(f'Não existe nó carregado na posição {x:.6f} cm.')
+        no = max(nos, key=lambda n: n.y)
+        fator = carga['gamaf'] if majoradas else 1.0
+        no.Fx += fator * carga['Fx']
+        no.Fy += fator * carga['Fy']
+        no.Mz += fator * carga['Mz']
 
 
 def analisar_rigidez_banzos(modelo, max_iter:int = 30, tolerancia:float = 1e-8) -> int:
@@ -179,9 +229,11 @@ def analisar_combinacoes(modelo, imprimir=False):
         for carga in modelo.carregamentos:
             carga.calcula_fepl()
             carga.calcula_fep()
+        aplicar_cargas_nodais(modelo, chave == "calculo")
         iteracoes = analisar_rigidez_banzos(modelo)
         resultado = {
             "iteracoes": iteracoes,
+            "cargas_nodais": {n.num: (n.Fx, n.Fy, n.Mz) for n in modelo.nos},
             "beta_flexao": {b.num: b.beta_flexao for b in modelo.barras},
             "carregamentos": tuple(modelo.carregamentos),
             "u": np.array(p.u, copy=True),
@@ -220,6 +272,8 @@ def selecionar_esforcos(modelo, tipo="calculo"):
         raise ValueError("tipo deve ser 'calculo' ou 'caracteristicos'.")
     estado = getattr(modelo, "resultados_" + tipo)
     modelo.carregamentos = list(estado["carregamentos"])
+    for no in modelo.nos:
+        no.Fx, no.Fy, no.Mz = estado["cargas_nodais"][no.num]
     modelo.portico.u = estado["u"].copy()
     modelo.portico.R = estado["R"].copy()
     modelo.portico.fnos = estado["fnos"].copy()

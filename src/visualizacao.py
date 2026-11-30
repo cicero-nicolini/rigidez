@@ -746,8 +746,12 @@ class Visualizacao:
         def atualizar_valores():
             """Exibe valores somente dos diagramas e carregamentos ativos."""
             mostrar = estados['Valores']
-            for artista in grupos['Valores das cargas distribuídas']:
-                artista.set_visible(mostrar and estados['Cargas distribuídas'])
+            for nome_valores, nome_cargas in (
+                    ('Valores das cargas distribuídas', 'Cargas distribuídas'),
+                    ('Valores das forças nodais', 'Forças nodais'),
+                    ('Valores dos momentos nodais', 'Momentos nodais')):
+                for artista in grupos[nome_valores]:
+                    artista.set_visible(mostrar and estados[nome_cargas])
 
             momento_ativo = mostrar and estados['Momento fletor']
             for artista in grupos['Valores dos momentos']:
@@ -870,7 +874,7 @@ class Visualizacao:
                     artista.set_visible(visivel)
 
                 for controle in self._controles:
-                    if isinstance(controle, Slider) and controle.label.get_text() == 'Valores':
+                    if isinstance(controle, Slider) and controle.label.get_text() == 'Texto':
                         atualizar_textos(controle.val)
                 fig.canvas.draw_idle()
 
@@ -882,18 +886,12 @@ class Visualizacao:
 
         if mostrar_controles_escala:
             # Escalas gráficas independentes dos carregamentos e dos textos.
-            area_cargas = fig.add_axes([.85, .285, .11, .018])
-            eixos_escalas[('Cargas distribuídas', 'Forças nodais',
-                          'Momentos nodais')] = area_cargas
-            controle_cargas = Slider(area_cargas, 'Cargas', 0.1, 5.0,
-                                      valinit=1.0, valfmt='%.2f')
-
-            def atualizar_cargas(fator):
+            def atualizar_cargas(fator, registros):
                 """Amplifica os carregamentos mantendo seus pontos de aplicação."""
                 def ponto(base, original):
                     return tuple(b + fator * (o - b) for b, o in zip(base, original))
 
-                for tipo, artista, *dados in self._artistas_escala_cargas:
+                for tipo, artista, *dados in registros:
                     if tipo == 'seta':
                         base, origem, fim, tamanho = dados
                         artista.set_positions(ponto(base, origem), ponto(base, fim))
@@ -910,12 +908,24 @@ class Visualizacao:
                         artista.set_position(tuple(v * fator for v in dados[0]))
                 fig.canvas.draw_idle()
 
-            controle_cargas.on_changed(atualizar_cargas)
-            self._controles.append(controle_cargas)
+            # As duas famílias de cargas possuem fatores independentes.
+            for chave, rotulo, y, registros in (
+                ('Cargas distribuídas', 'q', .260, self._artistas_escala_distribuidas),
+                (('Forças nodais', 'Momentos nodais'), 'Fx,Fy,Mz', .225,
+                 self._artistas_escala_cargas),
+            ):
+                area_cargas = fig.add_axes([.86, y, .10, .018])
+                eixos_escalas[chave] = area_cargas
+                controle_cargas = Slider(area_cargas, rotulo, 0.1, 5.0,
+                                          valinit=1.0, valfmt='%.2f')
+                controle_cargas.label.set_fontsize(9)
+                controle_cargas.on_changed(
+                    lambda fator, registros=registros: atualizar_cargas(fator, registros))
+                self._controles.append(controle_cargas)
 
-            area_valores = fig.add_axes([.85, .250, .11, .018])
+            area_valores = fig.add_axes([.86, .295, .10, .018])
             eixos_escalas['Valores'] = area_valores
-            controle_valores = Slider(area_valores, 'Valores', 0.5, 3.0,
+            controle_valores = Slider(area_valores, 'Texto', 0.5, 3.0,
                                        valinit=1.0, valfmt='%.2f')
 
             def atualizar_textos(fator):
@@ -929,7 +939,7 @@ class Visualizacao:
             controle_valores.on_changed(atualizar_textos)
             self._controles.append(controle_valores)
 
-            area_escala_m = fig.add_axes([.82, .215, .14, .020])
+            area_escala_m = fig.add_axes([.86, .190, .10, .018])
             eixos_escalas['Momento fletor'] = area_escala_m
             slider_m = Slider(area_escala_m, 'M', 0.0, 5.0,
                               valinit=1.0, valfmt='%.2f')
@@ -937,11 +947,11 @@ class Visualizacao:
             self._controles.append(slider_m)
             # Sliders independentes dos esforços N e V.
             for tipo, sigla, y_slider in (
-                ('Esforço normal', 'N', 0.17),
-                ('Esforço cortante', 'V', 0.125),
+                ('Esforço normal', 'N', 0.155),
+                ('Esforço cortante', 'V', 0.120),
             ):
                 info = diagramas_nv[tipo]
-                area_nv = fig.add_axes([.82, y_slider, .14, .020])
+                area_nv = fig.add_axes([.86, y_slider, .10, .018])
                 eixos_escalas[tipo] = area_nv
                 controle_nv = Slider(
                     area_nv, sigla, 0.0,
@@ -958,11 +968,11 @@ class Visualizacao:
 
             # Uma escala para ASL/ASL2 e outra para ASW_S.
             for titulo, sigla, y_slider in (
-                ('Armadura longitudinal', 'Asl', 0.100),
-                ('Armadura transversal', 'Asw/s', 0.060),
+                ('Armadura longitudinal', 'Asl', 0.085),
+                ('Armadura transversal', 'Asw/s', 0.050),
             ):
                 info = diagramas_armadura[titulo]
-                area_arm = fig.add_axes([.82, y_slider, .14, .014])
+                area_arm = fig.add_axes([.86, y_slider, .10, .018])
                 eixos_escalas[titulo] = area_arm
                 controle_arm = Slider(
                     area_arm, sigla, 0.0,
@@ -978,7 +988,7 @@ class Visualizacao:
             if linhas_deformada:
                 # Controle de amplificação.
                 area_slider = fig.add_axes([
-                    0.82, 0.019, 0.14, 0.014
+                    0.86, 0.015, 0.10, 0.018
                 ])
 
                 eixos_escalas['Deformada'] = area_slider
@@ -1030,8 +1040,12 @@ class Visualizacao:
             for controle in self._controles:
                 if isinstance(controle, Slider):
                     rotulo = controle.label.get_text()
-                    if rotulo in escalas_iniciais:
-                        valor = float(escalas_iniciais[rotulo])
+                    chave = rotulo
+                    if chave not in escalas_iniciais:
+                        chave = {'q': 'Cargas', 'Fx,Fy,Mz': 'Cargas',
+                                 'Texto': 'Valores'}.get(rotulo, rotulo)
+                    if chave in escalas_iniciais:
+                        valor = float(escalas_iniciais[chave])
                         if controle.valmin <= valor <= controle.valmax:
                             controle.set_val(valor)
 
@@ -1275,6 +1289,7 @@ class Visualizacao:
         grupos = self._desenhar_modelo_estrutural(ax, barras, nos, tam_apoio, xmax, xmin, xs, ys)
 
         self._artistas_escala_cargas = []
+        self._artistas_escala_distribuidas = []
         cargas = self._desenhar_cargas_distribuidas(ax, escala, grupos)
 
         self._desenhar_cargas_nodais(ax, escala, grupos, nos)
@@ -1397,8 +1412,12 @@ class Visualizacao:
                 artista.set_visible(visivel)
 
         # Os valores das cargas dependem de ambos os estados, mesmo sem controles.
-        for artista in grupos['Valores das cargas distribuídas']:
-            artista.set_visible(estados['Valores'] and estados['Cargas distribuídas'])
+        for nome_valores, nome_cargas in (
+                ('Valores das cargas distribuídas', 'Cargas distribuídas'),
+                ('Valores das forças nodais', 'Forças nodais'),
+                ('Valores dos momentos nodais', 'Momentos nodais')):
+            for artista in grupos[nome_valores]:
+                artista.set_visible(estados['Valores'] and estados[nome_cargas])
 
         margem_x = max(dx * 0.025, escala * 0.015)
         margem_y = max(dy * 0.15, escala * 0.065)
@@ -1573,7 +1592,8 @@ class Visualizacao:
         # ------------------------------------------------------------------
         grupos = {'Modelo estrutural': [], 'Nós': [], 'Números dos nós': [], 'Números das barras': [],
                   'Apoios': [], 'Cargas distribuídas': [], 'Forças nodais': [], 'Momentos nodais': [],
-                  'Valores das cargas distribuídas': []}
+                  'Valores das cargas distribuídas': [],
+                  'Valores das forças nodais': [], 'Valores dos momentos nodais': []}
 
         for barra in barras:
             xi, yi = barra.noi.x, barra.noi.y
@@ -1695,7 +1715,7 @@ class Visualizacao:
 
         cargas = getattr(self.modelo, 'carregamentos', [])
         segmentos = []
-        registros = getattr(self, '_artistas_escala_cargas', [])
+        registros = getattr(self, '_artistas_escala_distribuidas', [])
         maior = max((max(abs(c.w1), abs(c.w2)) for c in cargas if hasattr(c, "lw")), default=1.0) or 1.0
 
         cor_carga = '#b83280'
@@ -1889,7 +1909,7 @@ class Visualizacao:
                 anot = ax.annotate(f'{valor:g}', origem, xytext=desloc,
                                    textcoords='offset points', fontsize=8,
                                    color='#198754', ha='center')
-                grupos['Forças nodais'].append(anot)
+                grupos['Valores das forças nodais'].append(anot)
                 self._artistas_escala_cargas.extend((
                     ('seta', seta, (no.x, no.y), origem, (no.x, no.y), 12),
                     ('texto', anot, (no.x, no.y), origem)))
@@ -1911,10 +1931,10 @@ class Visualizacao:
                                         color='#b8860b', zorder=8)
                 ax.add_patch(seta)
                 grupos['Momentos nodais'].append(seta)
-                anot = ax.annotate(f'M={no.Mz:g}', (no.x,no.y),
+                anot = ax.annotate(f'{no.Mz:g}', (no.x,no.y),
                                    xytext=(12,15), textcoords='offset points',
                                    fontsize=8, color='#b8860b')
-                grupos['Momentos nodais'].append(anot)
+                grupos['Valores dos momentos nodais'].append(anot)
                 self._artistas_escala_cargas.extend((
                     ('arco', arco, raio),
                     ('seta', seta, (no.x, no.y),

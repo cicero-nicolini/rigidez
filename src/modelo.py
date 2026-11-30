@@ -1,6 +1,6 @@
 from .parametros_detalhamento import (BITOLAS_LONGITUDINAIS, BITOLAS_TRANSVERSAIS,
                                       ESPACAMENTOS_ESTRIBOS, validar_alternativas)
-from .cargas import normalizar_cargas, analisar_combinacoes, selecionar_esforcos
+from .cargas import normalizar_cargas, analisar_combinacoes, selecionar_esforcos, pontos_discretizacao
 import math
 from .vinculacoes import aplicar_vinculacao, validar_vinculacao
 from .no import No
@@ -184,8 +184,7 @@ class Modelo:
             else:
                 n_elementos = max(1, math.ceil(comprimento / espacamento_maximo))
             nos_trecho = [no_inicio]
-            for k in range(1, n_elementos):
-                t = k / n_elementos
+            for t in pontos_discretizacao(self, no_inicio, no_fim, n_elementos, carregado):
                 no = No(len(self.nos) + 1,
                         no_inicio.x + t * (no_fim.x - no_inicio.x),
                         no_inicio.y + t * (no_fim.y - no_inicio.y))

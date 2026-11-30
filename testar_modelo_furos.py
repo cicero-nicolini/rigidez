@@ -35,6 +35,19 @@ cargas = [
         "w1": 0.10,
         "w2": 0.25,
         "gamaf": 1.40
+    },
+    
+    {
+        "nome": "Força concentrada",
+        "a": 350.0,
+        "Fy": -50.0,
+        "gamaf": 1.40
+    },
+    {
+        "nome": "Momento concentrado",
+        "a": 650.0,
+        "Mz": 1500.0,
+        "gamaf": 1.40
     }
 
 ]
@@ -77,6 +90,21 @@ modelo = ModeloFuros(
     vinculacao_esquerda=1,
     vinculacao_direita=3
 )
+
+print("\nCARREGAMENTOS NODAIS")
+
+for no in modelo.nos:
+
+    if abs(no.Fx) > 1e-8 or abs(no.Fy) > 1e-8 or abs(no.Mz) > 1e-8:
+
+        print(
+            f"Nó {no.num}: "
+            f"x={no.x:.2f}, "
+            f"y={no.y:.2f}, "
+            f"Fx={no.Fx:.3f}, "
+            f"Fy={no.Fy:.3f}, "
+            f"Mz={no.Mz:.3f}"
+        )
 
 visualizacao = Visualizacao(modelo)
 

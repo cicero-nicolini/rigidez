@@ -17,7 +17,7 @@ from .secao import Secao
 from .barra import Barra
 from .estrutura import Estrutura
 from .utilidades import print_vetor
-from .cargas import normalizar_cargas, analisar_combinacoes, selecionar_esforcos
+from .cargas import normalizar_cargas, analisar_combinacoes, selecionar_esforcos, pontos_discretizacao
 
 
 class ModeloFuros:
@@ -209,8 +209,7 @@ class ModeloFuros:
 
         # Criação dos nós intermediários
         nos_trecho = [ni]
-        for k in range(1, quantidade):
-            t = k / quantidade
+        for t in pontos_discretizacao(self, ni, nj, quantidade, carregado):
             nos_trecho.append(self._criar_no(ni.x + t * (nj.x - ni.x),
                                  ni.y + t * (nj.y - ni.y)))
         nos_trecho.append(nj)
