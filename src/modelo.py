@@ -1,4 +1,6 @@
-from .cargas import normalizar_cargas, analisar_combinacoes, selecionar_esforcos
+from .parametros_detalhamento import (BITOLAS_LONGITUDINAIS, BITOLAS_TRANSVERSAIS,
+                                      ESPACAMENTOS_ESTRIBOS, validar_alternativas)
+from .cargas import normalizar_cargas, analisar_combinacoes, selecionar_esforcos, pontos_discretizacao
 import math
 from .vinculacoes import aplicar_vinculacao, validar_vinculacao
 from .no import No
@@ -6,22 +8,28 @@ from .concreto import Concreto
 from .aco import Aco
 from .secao import Secao
 from .barra import Barra
-from .carregamento_distribuido import Carregamento_distribuido
 from .estrutura import Estrutura
+from .furo import Furo
 from matplotlib.collections import LineCollection
 import matplotlib.pyplot as plt
-from .visualizacao import print_vetor, print_matriz
+from .utilidades import print_vetor, print_matriz
 
 class Modelo:
     """Representa as propriedades e parâmetros referente ao objeto modelo."""
 
-    def __init__(self, bw:float, h:float, l:float, lf:float, a:float, b:float, c:float, ap1:float, ap2:float, w:float = None, fck:float = None, fyk:float = None, fywk:float = None, modelo:int = 1, α:float = 90.0, θ:float = 30.0, αE:float = 1.0, cob:float = 3.5, espacamento_maximo:float = None, vinculacao_esquerda:int = 1, vinculacao_direita:int = 2, cargas=None) -> None:
+    def __init__(self, bw:float, h:float, l:float, lf:float, a:float, b:float, c:float, ap1:float, ap2:float, w:float = None, fck:float = None, fyk:float = None, fywk:float = None, modelo:int = 1, α:float = 90.0, θ:float = 30.0, αE:float = 1.0, cob:float = 3.5, espacamento_maximo:float = None, vinculacao_esquerda:int = 1, vinculacao_direita:int = 2, cargas=None, beta_t:float = 1.0,
+                 bitolas_longitudinais:tuple[float, ...] = BITOLAS_LONGITUDINAIS,
+                 bitolas_transversais:tuple[float, ...] = BITOLAS_TRANSVERSAIS,
+                 espacamentos_estribos:tuple[float, ...] = ESPACAMENTOS_ESTRIBOS) -> None:
         """
         Instancia um objeto da classe Modelo
 
 
         Args:
 
+            bitolas_longitudinais: diâmetros disponíveis para armadura resistente (mm)
+            bitolas_transversais: diâmetros disponíveis para estribos (mm)
+            espacamentos_estribos: espaçamentos nominais disponíveis (cm)
             bw: largura viga
             h: altura da viga
             cob: distância da face do concreto ao centroide da armadura longitudinal (cm)
@@ -29,6 +37,7 @@ class Modelo:
             lf: comprimento até centro da abertura
             a: altura da abertura
             b: largura da abertura
+            beta_t: modificador da rigidez à flexão do banzo tracionado
             c: espessura do banzo inferior na regiao da abertura
             ap1: largura pilar esquerdo
             ap2: largura pilar direito
@@ -47,6 +56,11 @@ class Modelo:
                 e um elemento nos demais trechos (malha original).
                 As barras de seção fictícia nunca são subdivididas.
         """
+
+        # Alternativas para o pré-detalhamento das armaduras
+        self.bitolas_longitudinais = validar_alternativas(bitolas_longitudinais, 'bitolas_longitudinais')
+        self.bitolas_transversais = validar_alternativas(bitolas_transversais, 'bitolas_transversais')
+        self.espacamentos_estribos = validar_alternativas(espacamentos_estribos, 'espacamentos_estribos')
 
         if any(v is None for v in (fck, fyk, fywk)):
             raise ValueError("Informe fck, fyk e fywk.")
@@ -69,10 +83,10 @@ class Modelo:
         self.c = c
         self.ap1 = ap1
         self.ap2 = ap2
-        self.cargas = normalizar_cargas(cargas, w)
-        self.wk = sum(c["w"] for c in self.cargas)
-        self.wd = sum(c["w"] * c["gamaf"] for c in self.cargas)
-        self.w = self.wk  # intensidade característica para visualização
+        self.cargas = normalizar_cargas(cargas, w, self.l)
+        self.wk = sum(c["w"] for c in self.cargas) if all("w" in c for c in self.cargas) else None
+        self.wd = sum(c["w"] * c["gamaf"] for c in self.cargas) if self.wk is not None else None
+        self.w = self.wk  # intensidade uniforme legada; None para cargas parciais
         self.fck = fck
         self.fyk = fyk
         self.fywk = fywk
@@ -114,7 +128,7 @@ class Modelo:
         aplicar_vinculacao(self.nos[9], self.vinculacao_direita)
 
         # Definição dos materiais para uma seção de concreto armado
-        concreto = Concreto(self.fck, self.αE)
+        concreto = Concreto(self.fck, αE=self.αE)
         aco = Aco(self.fyk, self.fywk)
 
         # Definição da seção transversal
@@ -149,7 +163,9 @@ class Modelo:
             (7, 6, secao4, False, 1),
             (6, 8, secao4, False, 1),
         ]
+        furo = Furo(lf, b, a, c, beta_t)
         self.barras = []
+        inferior, superior = [], []
         self.carregamentos = []
         for indice_trecho, (ni, nj, secao, carregado, n_original) in enumerate(trechos):
             no_inicio = self.nos[ni - 1]
@@ -168,8 +184,7 @@ class Modelo:
             else:
                 n_elementos = max(1, math.ceil(comprimento / espacamento_maximo))
             nos_trecho = [no_inicio]
-            for k in range(1, n_elementos):
-                t = k / n_elementos
+            for t in pontos_discretizacao(self, no_inicio, no_fim, n_elementos, carregado):
                 no = No(len(self.nos) + 1,
                         no_inicio.x + t * (no_fim.x - no_inicio.x),
                         no_inicio.y + t * (no_fim.y - no_inicio.y))
@@ -178,17 +193,18 @@ class Modelo:
             nos_trecho.append(no_fim)
             for no_i, no_j in zip(nos_trecho[:-1], nos_trecho[1:]):
                 barra = Barra(len(self.barras) + 1, no_i, no_j,
-                              secao, concreto, aco)
+                              secao, concreto, aco,
+                              modelo=self.modelo, α=self.α, θ=self.θ)
                 barra.ficticia = (secao is secao4)
                 self.barras.append(barra)
+                if indice_trecho == 2:
+                    inferior.append(barra)
+                elif indice_trecho == 3:
+                    superior.append(barra)
                 barra.carregada = bool(carregado)
-                if carregado:
-                    carga = Carregamento_distribuido(
-                        0.0, barra.L, self.w, self.w, barra)
-                    self.carregamentos.append(carga)
-                    carga.calcula_fepl()
-                    carga.calcula_fep()
 
+
+        self.banzos_furos = [(furo, tuple(inferior), tuple(superior))]
         self.portico = Estrutura(self.nos, self.barras)
         self.portico.monta_k()
         self.portico.monta_k01()

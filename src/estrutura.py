@@ -30,6 +30,9 @@ class Estrutura:
     def monta_k(self) -> None:
         """Monta a matriz de rigidez da estrutura."""        
         
+        # Reinicia a matriz antes de montar as contribuições das barras
+        self.k.fill(0.0)
+
         for barra in self.barras:
             barra.comprimento_barra()
             barra.calcula_klocal()
@@ -43,7 +46,7 @@ class Estrutura:
     def monta_k01(self) -> None:
         """Aplica as condições de contorno na matriz da estrutura para calcular os deslocamentos."""     
     
-        self.k01 = self.k
+        self.k01 = self.k.copy()
         for no in self.nos:
             if no.Tx:
                 gdl = 3*no.num-3
@@ -87,7 +90,75 @@ class Estrutura:
     def calcula_deslocamentos(self) -> None:
         """Calcula o vetor de deslocamentos da estrutura."""     
         
-        self.u = np.linalg.inv(self.k01)@ self.fnos
+        self.u = np.linalg.solve(self.k01, self.fnos)
+
+    def calcula_deformada(self, pontos_por_barra:int = 40) -> list:
+        """
+        Calcula os deslocamentos ao longo das barras da estrutura.
+
+        Args:
+
+            pontos_por_barra: número de pontos de interpolação por barra
+
+        Returns:
+
+            Lista de tuplas com a barra, as coordenadas originais e os
+            deslocamentos interpolados no sistema global (matrizes n x 2).
+
+        Raises:
+
+            ValueError: número de pontos inferior a dois, vetor de
+                deslocamentos inválido ou barra com comprimento nulo.
+        """
+
+        if pontos_por_barra < 2:
+            raise ValueError("Número de pontos inferior a dois.")
+
+        u = np.asarray(self.u, dtype=float).ravel()
+        if u.size != 3*self.nnos or not np.all(np.isfinite(u)):
+            raise ValueError("Vetor de deslocamentos inválido ou incompatível.")
+
+        deformada = []
+
+        # Coordenada adimensional ao longo da barra
+        r = np.linspace(0.0, 1.0, pontos_por_barra)
+
+        for barra in self.barras:
+            barra.comprimento_barra()
+            L = barra.L
+            if L <= 0.0:
+                raise ValueError("Barra com comprimento nulo.")
+
+            barra.monta_q()
+            barra.calcula_r()
+
+            # Transforma os deslocamentos nodais para o sistema local
+            ul = barra.r @ u[barra.q]
+            u1, v1, t1, u2, v2, t2 = ul
+
+            # Interpolação linear dos deslocamentos axiais
+            ua = (1-r)*u1 + r*u2
+
+            # Funções de interpolação cúbica de Hermite
+            H1 = 1 - 3*r**2 + 2*r**3
+            H2 = L*(r - 2*r**2 + r**3)
+            H3 = 3*r**2 - 2*r**3
+            H4 = L*(-r**2 + r**3)
+
+            # Interpolação dos deslocamentos transversais
+            va = H1*v1 + H2*t1 + H3*v2 + H4*t2
+
+            # Coordenadas originais no sistema global
+            R = barra.r[:2,:2]
+            pi = np.array([barra.noi.x, barra.noi.y])
+            coordenadas = pi + np.column_stack((L*r, np.zeros_like(r))) @ R
+
+            # Transforma os deslocamentos interpolados para o sistema global
+            deslocamentos = np.column_stack((ua, va)) @ R
+
+            deformada.append((barra, coordenadas, deslocamentos))
+
+        return deformada
 
     def calcula_solicitacoes_internas_nodais(self) -> None:
         """Calcula as forças no sistema local para as barras = solicitações."""
@@ -108,6 +179,39 @@ class Estrutura:
                  
             barra.fl = barra.r @ barra.f 
 
+    def calcula_solicitacoes_internas(self, carregamentos=(), pontos_por_barra:int = 50) -> list:
+        """
+        Calcula as solicitações internas ao longo das barras por equilíbrio.
+
+        Args:
+
+            carregamentos: lista de carregamentos aplicados às barras
+            pontos_por_barra: número mínimo de pontos por barra
+
+        Returns:
+
+            Lista de tuplas contendo a barra e os vetores x, N, V e M.
+
+        Raises:
+
+            ValueError: comprimento, esforços ou carregamentos inválidos.
+        """
+
+        from .diagramas_esforcos import calcular_diagramas_barra
+
+        solicitacoes = []
+        carregamentos = tuple(carregamentos)
+
+        for barra in self.barras:
+
+            # Calcula os esforços no sistema local da barra por equilíbrio
+            dados = calcular_diagramas_barra(barra, carregamentos, pontos_por_barra)
+
+            solicitacoes.append((barra, dados['x'], dados['N'],
+                                  dados['V'], dados['M']))
+
+        return solicitacoes
+
     def calcula_ASL_barra(self) -> None:
         """Calcula as armaduras considerando as solicitações nos extremos da barra."""
         for barra in self.barras:
@@ -125,6 +229,9 @@ class Estrutura:
     def calcula_reacoes(self) -> None:
         """Calcula um vetor com as reações da estrutura."""      
         
+        # Reinicia o vetor de reações para o estado de carregamento atual
+        self.R.fill(0.0)
+
         for barra in self.barras:
             barra.monta_q()
 

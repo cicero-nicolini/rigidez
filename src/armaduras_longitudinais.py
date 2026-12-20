@@ -7,7 +7,7 @@ Apenas trechos horizontais de seção cheia são usados para obter As,req.
 from dataclasses import dataclass
 from math import ceil, pi, isfinite
 
-BITOLAS_MM = (8.0, 10.0, 12.5, 16.0, 20.0, 25.0, 32.0)
+from .parametros_detalhamento import BITOLAS_LONGITUDINAIS as BITOLAS_MM
 
 
 @dataclass(frozen=True)
@@ -43,7 +43,7 @@ def _selecionar(as_req, bitolas=BITOLAS_MM, minimo=2, maximo=12):
     return n, diam, fornecida
 
 
-def propor_longitudinais(modelo, bitolas=BITOLAS_MM,
+def propor_longitudinais(modelo, bitolas=None,
                          bitola_porta_estribo_mm=8.0, quantidade_porta_estribo=2):
     """Propõe uma armadura contínua por face para a demanda máxima em seção cheia.
 
@@ -51,6 +51,10 @@ def propor_longitudinais(modelo, bitolas=BITOLAS_MM,
     M=fl[5] no fim; M>0 -> face inferior; M<0 -> face superior.
     ASL2, quando presente, fica na face oposta à ASL.
     """
+    # Utiliza as alternativas do modelo, salvo substituição explícita.
+    if bitolas is None:
+        bitolas = getattr(modelo, 'bitolas_longitudinais', BITOLAS_MM)
+
     x0 = float(modelo.ap1) / 2.0
     x1 = x0 + float(modelo.l)
     if not (isfinite(x0) and isfinite(x1) and x1 > x0):

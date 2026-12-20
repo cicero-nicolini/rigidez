@@ -52,7 +52,7 @@ def _zonas(modelo):
         yield i, esquerda, direita, (-(h - c) / 2, c), ((a + c) / 2, h - a - c)
 
 
-def propor_banzos(modelo, bitolas=BITOLAS_MM,
+def propor_banzos(modelo, bitolas=None,
                    bitola_porta_estribo_mm=8.0, quantidade_porta_estribo=2,
                    primeira_posicao=3, cobrimento_esquematico_cm=3.5,
                    areas_continuas_por_furo=None):
@@ -63,9 +63,13 @@ def propor_banzos(modelo, bitolas=BITOLAS_MM,
     ASL2 fica na face oposta. A armadura contínua conta apenas nas faces
     externas dos banzos; faces internas sem demanda recebem porta-estribo.
     """
+    # Utiliza as alternativas do modelo, salvo substituição explícita.
+    if bitolas is None:
+        bitolas = getattr(modelo, 'bitolas_longitudinais', BITOLAS_MM)
+
     # N1/N2 atravessam o furo: sua área fornecida contribui nas faces
     # EXTERNAS dos banzos (inferior do banzo inferior e superior do superior).
-    continuas = {p.face: p.as_fornecida_cm2 for p in propor_longitudinais(modelo)}
+    continuas = {p.face: p.as_fornecida_cm2 for p in propor_longitudinais(modelo, bitolas=bitolas)}
     saida = []
     numero = primeira_posicao
     for indice, xa, xb, inferior, superior in _zonas(modelo):

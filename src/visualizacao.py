@@ -3,116 +3,9 @@
 SIMBOLO_BITOLA = "\u00D8"  # Ø: símbolo único para bitolas em toda a interface.
 
 # Funções legadas preservadas para compatibilidade com os cálculos.
-def print_matriz(m) -> None:
-    """
-        Imprime uma matriz com índices e colunas alinhados.
-
-        Args:
-            m: Matriz bidimensional de valores numéricos.
-    """
-
-    l, c = m.shape
-    tamanho_colunas = []
-    for i in range(c):
-        maior_l = 0
-        for j in range(l):
-            s = f"{m[j,i]:.1f}"
-            maior_l = max(len(s), maior_l)
-        tamanho_colunas.append(maior_l)
-    cabecalho = '\x1b[90m  '
-    for i in range(c):
-        cabecalho += ' ' + str(i).center(tamanho_colunas[i])
-    cabecalho += '\x1b[0m'
-    print(cabecalho)
-    for i in range(l):
-        linha = '\x1b[90m' + str(i).rjust(2) + '\x1b[0m'
-        for j in range(c):
-            s = f"{m[j,i]:.1f}".rjust(tamanho_colunas[j])
-            linha += ' ' + s
-        print(linha)
-
-
-def print_vetor(v) -> None:
-    """
-        Imprime um vetor numérico com índices alinhados.
-
-        Args:
-            v: Vetor unidimensional de valores numéricos.
-    """
-
-    def fmt(n):
-        if abs(n) < 0.06 or abs(n) > 1e6:
-            return f'{n:#.2g}'
-        return f'{n:.1f}'
-    l = v.shape[0]
-    maior_l = max((len(fmt(v[i])) for i in range(l)), default=0)
-    for i in range(l):
-        print('\x1b[90m' + str(i).rjust(2) + '\x1b[0m' +
-              ' ' + fmt(v[i]).rjust(maior_l))
-
-
-def _comprimento_modulado(inicio_cm, fim_cm, limite_esquerdo_cm,
-                          limite_direito_cm, modulo_cm=5.0):
-    """Arredonda o comprimento para cima, ampliando a barra quando possível.
-
-    Args:
-        inicio_cm: Coordenada inicial da barra, em centímetros.
-        fim_cm: Coordenada final da barra, em centímetros.
-        limite_esquerdo_cm: Limite físico disponível à esquerda.
-        limite_direito_cm: Limite físico disponível à direita.
-        modulo_cm: Módulo de comprimento, em centímetros.
-
-    Returns:
-        Tupla (início, fim) com comprimento múltiplo do módulo.
-
-    Raises:
-        ValueError: Se o comprimento modular não couber nos limites.
-
-    Notes:
-        O arredondamento é sempre para cima, preservando a extensão
-        necessária por decalagem e ancoragem. Não comprova a viabilidade
-        física da ancoragem nas regiões de apoio ou de abertura.
-    """
-    from math import ceil
-
-    inicio = float(inicio_cm)
-    fim = float(fim_cm)
-    minimo = float(limite_esquerdo_cm)
-    maximo = float(limite_direito_cm)
-    comprimento = fim - inicio
-    if comprimento <= 0:
-        raise ValueError('Comprimento de armadura inválido.')
-
-    # Tolerância numérica evita arredondar 215,00000000001 para 220.
-    comprimento_final = modulo_cm * ceil((comprimento - 1e-7) / modulo_cm)
-    adicional = max(0.0, comprimento_final - comprimento)
-    if adicional < 1e-7:
-        return inicio, fim
-
-    direita = min(adicional, max(0.0, maximo - fim))
-    esquerda = adicional - direita
-    if esquerda > max(0.0, inicio - minimo) + 1e-6:
-        raise ValueError(
-            'Não há espaço para modular o comprimento da armadura '
-            f'de {comprimento:.3f} cm para {comprimento_final:.0f} cm.')
-
-    return inicio - esquerda, fim + direita
-
-
-def _modular_armaduras(armaduras, limite_esquerdo_cm, limite_direito_cm):
-    """Modula as coordenadas das barras e mantém seus demais atributos."""
-    from dataclasses import replace
-
-    resultado = []
-    for armadura in armaduras:
-        inicio, fim = _comprimento_modulado(
-            armadura.inicio_cm, armadura.fim_cm,
-            limite_esquerdo_cm, limite_direito_cm)
-        alteracoes = {'inicio_cm': inicio, 'fim_cm': fim}
-        if hasattr(armadura, 'comprimento_geometrico_cm'):
-            alteracoes['comprimento_geometrico_cm'] = fim - inicio
-        resultado.append(replace(armadura, **alteracoes))
-    return resultado
+from .utilidades import print_matriz, print_vetor
+from .detalhamento import Detalhamento
+from .escalonamento_n1_n2 import calcula_momentos_decalados
 
 
 class Visualizacao:
@@ -151,7 +44,6 @@ class Visualizacao:
         import matplotlib.pyplot as plt
         from matplotlib.widgets import CheckButtons, Slider, Button
         from matplotlib.patches import FancyArrowPatch, Polygon, Circle, Arc
-        from .diagramas_esforcos import calcular_diagramas_barra
 
         estrutura = self.modelo
         nos, barras = estrutura.nos, estrutura.barras
@@ -247,10 +139,66 @@ class Visualizacao:
             momentos_escalaveis[grupo].append((linha, seta, pos, curva,
                                                 tangente, raio, rotulo, indice_rotulo))
 
+        self._desenhar_barras_analise(estrutura, carregamentos, ax, extensao, registrar, linha_escalavel, elementos_escalaveis)
+        self._desenhar_nos_analise(nos, ax, extensao, registrar, seta_carga, desenhar_momento_escalavel, cor_carga)
+        self._desenhar_reacoes_analise(estrutura, nos, extensao, seta_carga, desenhar_momento_escalavel, cor_reacao)
+        self._desenhar_carregamentos_analise(carregamentos, ax, extensao, seta_carga, linha_escalavel, cor_carga, escalas, registrar, elementos_escalaveis)
+        # Deformada obtida da análise estrutural.
+        max_deslocamento = float(np.max(np.hypot(u[0::3], u[1::3])))
+        fator_deformada = (.06 * extensao / max_deslocamento
+                           if max_deslocamento > 1e-14 else 1.0)
+        deformadas = []
+        for barra, original, desloc in estrutura.calcula_deformada(81):
+            pontos = self._coordenadas_deformadas(original, desloc, fator_deformada)
+            linha, = ax.plot(pontos[:, 0], pontos[:, 1], color="#1769aa",
+                             lw=2, zorder=6)
+            registrar("Deformada", linha)
+            deformadas.append((linha, original, desloc))
+
+        # Destaque do nó selecionado, independente dos símbolos de vinculação.
+        marcador_no_selecionado, = ax.plot([], [], "o", ms=10,
+            markerfacecolor="red", markeredgecolor="darkred",
+            markeredgewidth=1.5, zorder=30, visible=False)
+
+        # Clique próximo a um nó: deslocamentos no canto inferior esquerdo.
+        painel_no = ax.text(.015, .025, "Clique em um nó para ver seus deslocamentos",
+                            transform=ax.transAxes, fontsize=9, va="bottom",
+                            ha="left", color="0.2",
+                            bbox=dict(facecolor="white", alpha=.85, edgecolor="0.75"),
+                            zorder=20)
+
+        checks, sliders, botao_svg = self._criar_controles_analise(fig, ax, grupos, escalas, elementos_escalaveis, setas_escalaveis, momentos_escalaveis, deformadas, fator_deformada, marcador_no_selecionado, painel_no)
+
+        self._configurar_interacao_analise(fig, ax, nos, u, marcador_no_selecionado, painel_no)
+
+        ax.margins(0.20)
+        fig._controles_analise = (checks, *sliders, botao_svg)
+        if mostrar:
+            plt.show()
+        return fig, ax
+
+    def _desenhar_barras_analise(self, estrutura, carregamentos, ax, extensao, registrar, linha_escalavel, elementos_escalaveis) -> None:
+        """
+        Desenha barras e diagramas de solicitações da análise.
+
+        Args:
+
+            estrutura: parâmetro do procedimento gráfico
+            carregamentos: parâmetro do procedimento gráfico
+            ax: parâmetro do procedimento gráfico
+            extensao: parâmetro do procedimento gráfico
+            registrar: parâmetro do procedimento gráfico
+            linha_escalavel: parâmetro do procedimento gráfico
+            elementos_escalaveis: parâmetro do procedimento gráfico
+        """
+
+        import numpy as np
+        from matplotlib.patches import Polygon
+
         # Geometria, numeração e diagramas de esforços.
         cores = {"Esforço Normal": "#7c3aed", "Esforço Cortante": "#e07b18",
                  "Esforço Fletor": "#16803c"}
-        for barra in barras:
+        for barra, x, N, V, M in estrutura.calcula_solicitacoes_internas(carregamentos, 201):
             p = np.array([barra.noi.x, barra.noi.y], float)
             q = np.array([barra.noj.x, barra.noj.y], float)
             d = q-p
@@ -263,8 +211,8 @@ class Visualizacao:
             meio = (p+q)/2
             registrar("Geometria do modelo", ax.annotate(f"B{int(barra.num)}", meio,
                         xytext=(5, 6), textcoords="offset points", fontsize=9, color="0.25"))
-            dados = calcular_diagramas_barra(barra, carregamentos)
-            eixo = p + dados["x"][:, None] * t
+            dados = {"N": N, "V": V, "M": M}
+            eixo = p + x[:, None] * t
             for grupo, campo in (("Esforço Normal", "N"), ("Esforço Cortante", "V"),
                                  ("Esforço Fletor", "M")):
                 valores = np.asarray(dados[campo], float)
@@ -295,6 +243,26 @@ class Visualizacao:
                     linha_escalavel(grupo, np.stack((eixo[i], eixo[i])),
                                    np.stack((np.zeros(2), vetor[i])), cores[grupo], .7,
                                    f"{valores[i]:.3g}")
+
+
+
+    def _desenhar_nos_analise(self, nos, ax, extensao, registrar, seta_carga, desenhar_momento_escalavel, cor_carga) -> None:
+        """
+        Desenha nós, vinculações e cargas nodais.
+
+        Args:
+
+            nos: parâmetro do procedimento gráfico
+            ax: parâmetro do procedimento gráfico
+            extensao: parâmetro do procedimento gráfico
+            registrar: parâmetro do procedimento gráfico
+            seta_carga: parâmetro do procedimento gráfico
+            desenhar_momento_escalavel: parâmetro do procedimento gráfico
+            cor_carga: parâmetro do procedimento gráfico
+        """
+
+        import numpy as np
+        from matplotlib.patches import Polygon, Circle
 
         for no in nos:
             xy = (no.x, no.y)
@@ -347,6 +315,24 @@ class Visualizacao:
                 desenhar_momento_escalavel(xy, momento, "Carregamentos",
                                            cor_carga, f"Mz={momento:g}")
 
+
+
+    def _desenhar_reacoes_analise(self, estrutura, nos, extensao, seta_carga, desenhar_momento_escalavel, cor_reacao) -> None:
+        """
+        Desenha as reações de apoio.
+
+        Args:
+
+            estrutura: parâmetro do procedimento gráfico
+            nos: parâmetro do procedimento gráfico
+            extensao: parâmetro do procedimento gráfico
+            seta_carga: parâmetro do procedimento gráfico
+            desenhar_momento_escalavel: parâmetro do procedimento gráfico
+            cor_reacao: parâmetro do procedimento gráfico
+        """
+
+        import numpy as np
+
         # Reações nos graus de liberdade vinculados (vetor global Estrutura.R).
         # O método calcula_reacoes() deve ter sido executado antes da visualização.
         reacoes = np.asarray(getattr(estrutura, "R", []), dtype=float).ravel()
@@ -369,7 +355,29 @@ class Visualizacao:
                     desenhar_momento_escalavel(pos, momento_r, "Reações",
                                                cor_reacao, f"Rz={momento_r:.3g}")
 
+
+
+    def _desenhar_carregamentos_analise(self, carregamentos, ax, extensao, seta_carga, linha_escalavel, cor_carga, escalas, registrar, elementos_escalaveis) -> None:
+        """
+        Desenha carregamentos aplicados às barras.
+
+        Args:
+
+            carregamentos: parâmetro do procedimento gráfico
+            ax: parâmetro do procedimento gráfico
+            extensao: parâmetro do procedimento gráfico
+            seta_carga: parâmetro do procedimento gráfico
+            linha_escalavel: parâmetro do procedimento gráfico
+            cor_carga: parâmetro do procedimento gráfico
+            escalas: parâmetro do procedimento gráfico
+            registrar: parâmetro do procedimento gráfico
+            elementos_escalaveis: parâmetro do procedimento gráfico
+        """
+
+        import numpy as np
+
         # Cargas distribuídas: flechas com pontas na barra e linha de origem.
+        maior_distribuida = max((max(abs(c.w1), abs(c.w2)) for c in carregamentos if hasattr(c, "lw")), default=1.0) or 1.0
         for carga in carregamentos:
             barra = carga.barra
             p = np.array([barra.noi.x, barra.noi.y], float)
@@ -382,7 +390,7 @@ class Visualizacao:
                                  max(3, int(carga.lw / max(extensao*.035, 1e-9))+1))
                 valores = [float(carga.w1)+(float(carga.w2)-float(carga.w1))*
                            (x-carga.a)/carga.lw for x in xs]
-                maior = max(max(abs(v) for v in valores), 1e-12)
+                maior = maior_distribuida
                 origens = []
                 for x, w in zip(xs, valores):
                     pos = p+x*t
@@ -424,45 +432,30 @@ class Visualizacao:
                         seta_carga(pos, np.sign(valor)*direcao,
                                    .14*extensao, f"{nome}={valor:g}")
 
-        # Deformada com interpolação de Hermite, sem modificar o modelo.
-        max_deslocamento = float(np.max(np.hypot(u[0::3], u[1::3])))
-        fator_deformada = (.06 * extensao / max_deslocamento
-                           if max_deslocamento > 1e-14 else 1.0)
-        deformadas = []
-        for barra in barras:
-            pi = np.array([barra.noi.x, barra.noi.y], float)
-            pj = np.array([barra.noj.x, barra.noj.y], float)
-            delta = pj - pi
-            comprimento = float(np.linalg.norm(delta))
-            c, sn = delta / comprimento
-            T = np.array([[c, sn, 0], [-sn, c, 0], [0, 0, 1]])
-            ui = T @ u[3*(barra.noi.num-1):3*barra.noi.num]
-            uj = T @ u[3*(barra.noj.num-1):3*barra.noj.num]
-            r = np.linspace(0, 1, 81)
-            axial = (1-r)*ui[0] + r*uj[0]
-            transv = ((1-3*r*r+2*r**3)*ui[1]
-                      + comprimento*(r-2*r*r+r**3)*ui[2]
-                      + (3*r*r-2*r**3)*uj[1]
-                      + comprimento*(-r*r+r**3)*uj[2])
-            original = pi + (comprimento*r)[:, None] * np.array([c, sn])
-            desloc = axial[:, None]*np.array([c, sn]) + transv[:, None]*np.array([-sn, c])
-            pontos = original + fator_deformada*desloc
-            linha, = ax.plot(pontos[:, 0], pontos[:, 1], color="#1769aa",
-                             lw=2, zorder=6)
-            registrar("Deformada", linha)
-            deformadas.append((linha, original, desloc))
 
-        # Destaque do nó selecionado, independente dos símbolos de vinculação.
-        marcador_no_selecionado, = ax.plot([], [], "o", ms=10,
-            markerfacecolor="red", markeredgecolor="darkred",
-            markeredgewidth=1.5, zorder=30, visible=False)
 
-        # Clique próximo a um nó: deslocamentos no canto inferior esquerdo.
-        painel_no = ax.text(.015, .025, "Clique em um nó para ver seus deslocamentos",
-                            transform=ax.transAxes, fontsize=9, va="bottom",
-                            ha="left", color="0.2",
-                            bbox=dict(facecolor="white", alpha=.85, edgecolor="0.75"),
-                            zorder=20)
+    def _criar_controles_analise(self, fig, ax, grupos, escalas, elementos_escalaveis, setas_escalaveis, momentos_escalaveis, deformadas, fator_deformada, marcador_no_selecionado, painel_no) -> tuple:
+        """
+        Cria os controles de visibilidade, escala e exportação.
+
+        Args:
+
+            fig: parâmetro do procedimento gráfico
+            ax: parâmetro do procedimento gráfico
+            grupos: parâmetro do procedimento gráfico
+            escalas: parâmetro do procedimento gráfico
+            elementos_escalaveis: parâmetro do procedimento gráfico
+            setas_escalaveis: parâmetro do procedimento gráfico
+            momentos_escalaveis: parâmetro do procedimento gráfico
+            deformadas: parâmetro do procedimento gráfico
+            fator_deformada: parâmetro do procedimento gráfico
+            marcador_no_selecionado: parâmetro do procedimento gráfico
+            painel_no: parâmetro do procedimento gráfico
+        """
+
+        import numpy as np
+        from matplotlib.widgets import CheckButtons, Slider, Button
+        from matplotlib.patches import Polygon
 
         # Painel único de opções à direita.
         nomes = list(grupos)
@@ -532,7 +525,7 @@ class Visualizacao:
                         rotulo.xy = tuple(pontos[indice_rotulo])
                 if grupo == "Deformada":
                     for linha, original, desloc in deformadas:
-                        pontos = original + valor*fator_deformada*desloc
+                        pontos = self._coordenadas_deformadas(original, desloc, valor*fator_deformada)
                         linha.set_data(pontos[:, 0], pontos[:, 1])
                 fig.canvas.draw_idle()
             controle.on_changed(atualizar)
@@ -606,6 +599,25 @@ class Visualizacao:
 
         botao_svg.on_clicked(exportar_svg)
 
+        return checks, sliders, botao_svg
+
+
+    def _configurar_interacao_analise(self, fig, ax, nos, u, marcador_no_selecionado, painel_no) -> None:
+        """
+        Configura a navegação e seleção de nós.
+
+        Args:
+
+            fig: parâmetro do procedimento gráfico
+            ax: parâmetro do procedimento gráfico
+            nos: parâmetro do procedimento gráfico
+            u: parâmetro do procedimento gráfico
+            marcador_no_selecionado: parâmetro do procedimento gráfico
+            painel_no: parâmetro do procedimento gráfico
+        """
+
+        import numpy as np
+
         # Zoom ancorado no cursor (scroll) e deslocamento com botão esquerdo.
         # O pan do toolbar do Matplotlib continua disponível normalmente.
         estado_pan = {"inicio": None, "xlim": None, "ylim": None}
@@ -674,11 +686,388 @@ class Visualizacao:
         fig.canvas.mpl_connect("motion_notify_event", mover_pan)
         fig.canvas.mpl_connect("button_release_event", finalizar_pan)
 
-        ax.margins(0.20)
-        fig._controles_analise = (checks, *sliders, botao_svg)
-        if mostrar:
-            plt.show()
-        return fig, ax
+
+
+    def _criar_controles_viga(self, fig, ax, grupos, estados, nomes_internos_checkbox, limites, m, mostrar_controles_escala, escala_momento, atualizar_momento, diagramas_nv, diagramas_armadura, linhas_deformada, atualizar_deformada, escala_auto, nos, deslocamento_no, escalas_iniciais, atualizar_faixas_n1_n2, artistas_n1_n2, artistas_banzos, artistas_alertas_apoios) -> None:
+        """
+        Cria os controles interativos da viga e do detalhamento.
+
+        Args:
+
+            fig: parâmetro do procedimento gráfico
+            ax: parâmetro do procedimento gráfico
+            grupos: parâmetro do procedimento gráfico
+            estados: parâmetro do procedimento gráfico
+            nomes_internos_checkbox: parâmetro do procedimento gráfico
+            limites: parâmetro do procedimento gráfico
+            m: parâmetro do procedimento gráfico
+            mostrar_controles_escala: parâmetro do procedimento gráfico
+            escala_momento: parâmetro do procedimento gráfico
+            atualizar_momento: parâmetro do procedimento gráfico
+            diagramas_nv: parâmetro do procedimento gráfico
+            diagramas_armadura: parâmetro do procedimento gráfico
+            linhas_deformada: parâmetro do procedimento gráfico
+            atualizar_deformada: parâmetro do procedimento gráfico
+            escala_auto: parâmetro do procedimento gráfico
+            nos: parâmetro do procedimento gráfico
+            deslocamento_no: parâmetro do procedimento gráfico
+            escalas_iniciais: parâmetro do procedimento gráfico
+            atualizar_faixas_n1_n2: parâmetro do procedimento gráfico
+            artistas_n1_n2: parâmetro do procedimento gráfico
+            artistas_banzos: parâmetro do procedimento gráfico
+            artistas_alertas_apoios: parâmetro do procedimento gráfico
+        """
+
+        import numpy as np
+        from matplotlib.widgets import CheckButtons, Button, Slider
+
+        area = fig.add_axes([.79, .40, .20, .57])
+        area.set_title('Exibir', fontsize=10, loc='left')
+        nomes = [
+            'Geometria da viga', 'Modelo estrutural', 'Nós', 'Números dos nós',
+            'Números das barras', 'Apoios', 'Cargas distribuídas',
+            'Forças nodais', 'Momentos nodais', 'Deformada',
+            'Momento fletor', 'Diagrama decalado',
+            'Esforço Normal', 'Esforço cortante',
+            'Diagrama As longitudinal', 'Diagrama As transversal',
+            'Armadura longitudinal', 'Armadura transversal', 'Valores',
+        ]
+        nome_interno = nomes_internos_checkbox
+        # Ícones quadrados de 12 pt (Matplotlib >= 3.7).
+        # O parâmetro `s` corresponde à área em pontos quadrados.
+        checks = CheckButtons(
+            area, nomes, [estados[nome_interno.get(n, n)] for n in nomes],
+            frame_props={'s': 12**2, 'linewidth': 1.4},
+            check_props={'s': 12**2, 'linewidth': 1.8},
+        )
+        for spine in area.spines.values():
+            spine.set_visible(False)
+
+        def atualizar_valores():
+            """Exibe valores somente dos diagramas e carregamentos ativos."""
+            mostrar = estados['Valores']
+            for nome_valores, nome_cargas in (
+                    ('Valores das cargas distribuídas', 'Cargas distribuídas'),
+                    ('Valores das forças nodais', 'Forças nodais'),
+                    ('Valores dos momentos nodais', 'Momentos nodais')):
+                for artista in grupos[nome_valores]:
+                    artista.set_visible(mostrar and estados[nome_cargas])
+
+            momento_ativo = mostrar and estados['Momento fletor']
+            for artista in grupos['Valores dos momentos']:
+                artista.set_visible(momento_ativo)
+            # Os extremos por trecho já fazem parte dos valores comuns;
+            # não duplicar os rótulos globais do momento.
+            for artista in grupos['Extremos do momento']:
+                artista.set_visible(False)
+            for tipo, info in diagramas_nv.items():
+                ativo = mostrar and estados[tipo]
+                for artista in grupos[info['nome_valores']]:
+                    artista.set_visible(ativo)
+            for tipo, info in diagramas_armadura.items():
+                ativo = mostrar and estados[tipo]
+                for artista in grupos[info['nome_valores']]:
+                    artista.set_visible(ativo)
+
+        # Associa cada diagrama ao eixo do seu controle de escala.
+        # Os eixos são criados adiante, mas o callback já pode consultar
+        # este dicionário quando o usuário alternar um checkbox.
+        eixos_escalas = {}
+        controles_escalonamento = []
+
+        def atualizar_visibilidade_escalas():
+            """Mostra apenas as escalas dos diagramas habilitados."""
+            for nome_diagrama, eixo_escala in eixos_escalas.items():
+                visivel = (any(estados[n] for n in nome_diagrama)
+                           if isinstance(nome_diagrama, tuple) else estados[nome_diagrama])
+                eixo_escala.set_visible(bool(visivel))
+
+        def atualizar_visibilidade_escalonamento():
+            """Mostra os controles N1/N2 apenas com a armadura longitudinal."""
+            visivel = bool(estados['Detalhamento longitudinal'])
+            for artista in controles_escalonamento:
+                artista.set_visible(visivel)
+
+        def alternar(rotulo):
+            nome = nome_interno.get(rotulo, rotulo)
+            estados[nome] = not estados[nome]
+            if nome != 'Valores':
+                for artista in grupos[nome]:
+                    artista.set_visible(estados[nome])
+            # Ao ativar diagramas, oculta as cargas para evitar sobreposição.
+            if (nome in ('Momento fletor', 'Diagrama decalado',
+                         'Esforço normal',
+                         'Esforço cortante', 'Armadura longitudinal',
+                         'Armadura transversal') and estados[nome]
+                    and estados['Cargas distribuídas']):
+                checks.set_active(nomes.index('Cargas distribuídas'))
+            atualizar_valores()
+            atualizar_visibilidade_escalas()
+            atualizar_visibilidade_escalonamento()
+            fig.canvas.draw_idle()
+
+        checks.on_clicked(alternar)
+        # Os artistas de rótulos são criados ocultos. Ao reconstruir a
+        # figura após trocar a combinação de esforços, restaura também
+        # sua visibilidade conforme os checkboxes preservados, sem
+        # precisar clicar novamente em "Valores".
+        atualizar_valores()
+        area_reset = fig.add_axes([.80, .335, .17, .045])
+        reset = Button(area_reset, 'Restaurar vista')
+
+        def restaurar(_):
+            ax.set_xlim(*limites[0])
+            ax.set_ylim(*limites[1])
+            fig.canvas.draw_idle()
+
+        reset.on_clicked(restaurar)
+
+        self._controles = [checks, reset]
+
+        # ------------------------------------------------------------
+        # ESCALONAMENTO N1/N2 — CONTROLES NA ÁREA DE PLOTAGEM
+        # ------------------------------------------------------------
+        # Os sliders ficam fixos no canto superior esquerdo dos eixos.
+        # Suas coordenadas são relativas à área de plotagem, de modo que
+        # o posicionamento não depende dos limites ou do zoom da viga.
+        if hasattr(m, 'ap1') and hasattr(m, 'l') and hasattr(m, 'h'):
+            area_n1 = ax.inset_axes(
+                [.105, .925, .225, .025],
+                transform=ax.transAxes,
+                zorder=21,
+            )
+            area_n2 = ax.inset_axes(
+                [.105, .865, .225, .025],
+                transform=ax.transAxes,
+                zorder=21,
+            )
+
+            for area_escalonamento in (area_n1, area_n2):
+                area_escalonamento.set_facecolor((1, 1, 1, .92))
+
+            controle_n1 = Slider(
+                area_n1, 'N1', valmin=0, valmax=3,
+                valinit=self.niveis_n1, valstep=1, valfmt='%d',
+            )
+            controle_n2 = Slider(
+                area_n2, 'N2', valmin=0, valmax=3,
+                valinit=self.niveis_n2, valstep=1, valfmt='%d',
+            )
+
+            titulo_escalonamento = ax.text(
+                .015, .985, 'Escalonamento N1 / N2',
+                transform=ax.transAxes, ha='left', va='top',
+                fontsize=9, fontweight='bold', zorder=22,
+                bbox=dict(facecolor='white', edgecolor='none', alpha=.85),
+            )
+
+            def alterar_escalonamento(_):
+                """Atualiza as faixas de armadura após alterar um nível."""
+                self.niveis_n1 = int(controle_n1.val)
+                self.niveis_n2 = int(controle_n2.val)
+
+                atualizar_faixas_n1_n2()
+
+                visivel = estados['Detalhamento longitudinal']
+                for artista in (*artistas_n1_n2, *artistas_banzos,
+                                *artistas_alertas_apoios):
+                    artista.set_visible(visivel)
+
+                for controle in self._controles:
+                    if isinstance(controle, Slider) and controle.label.get_text() == 'Texto':
+                        atualizar_textos(controle.val)
+                fig.canvas.draw_idle()
+
+            controle_n1.on_changed(alterar_escalonamento)
+            controle_n2.on_changed(alterar_escalonamento)
+            self._controles.extend((controle_n1, controle_n2))
+            controles_escalonamento.extend((area_n1, area_n2, titulo_escalonamento))
+            atualizar_visibilidade_escalonamento()
+
+        if mostrar_controles_escala:
+            # Escalas gráficas independentes dos carregamentos e dos textos.
+            def atualizar_cargas(fator, registros):
+                """Amplifica os carregamentos mantendo seus pontos de aplicação."""
+                def ponto(base, original):
+                    return tuple(b + fator * (o - b) for b, o in zip(base, original))
+
+                for tipo, artista, *dados in registros:
+                    if tipo == 'seta':
+                        base, origem, fim, tamanho = dados
+                        artista.set_positions(ponto(base, origem), ponto(base, fim))
+                        artista.set_mutation_scale(tamanho * fator)
+                    elif tipo == 'linha':
+                        bases, originais = dados
+                        p1, p2 = [ponto(b, o) for b, o in zip(bases, originais)]
+                        artista.set_data([p1[0], p2[0]], [p1[1], p2[1]])
+                    elif tipo == 'texto':
+                        artista.xy = ponto(*dados)
+                    elif tipo == 'arco':
+                        artista.width = artista.height = 2 * dados[0] * fator
+                    elif tipo == 'offset':
+                        artista.set_position(tuple(v * fator for v in dados[0]))
+                fig.canvas.draw_idle()
+
+            # As duas famílias de cargas possuem fatores independentes.
+            for chave, rotulo, y, registros in (
+                ('Cargas distribuídas', 'q', .260, self._artistas_escala_distribuidas),
+                (('Forças nodais', 'Momentos nodais'), 'Fx,Fy,Mz', .225,
+                 self._artistas_escala_cargas),
+            ):
+                area_cargas = fig.add_axes([.86, y, .10, .018])
+                eixos_escalas[chave] = area_cargas
+                controle_cargas = Slider(area_cargas, rotulo, 0.1, 5.0,
+                                          valinit=1.0, valfmt='%.2f')
+                controle_cargas.label.set_fontsize(9)
+                controle_cargas.on_changed(
+                    lambda fator, registros=registros: atualizar_cargas(fator, registros))
+                self._controles.append(controle_cargas)
+
+            area_valores = fig.add_axes([.86, .295, .10, .018])
+            eixos_escalas['Valores'] = area_valores
+            controle_valores = Slider(area_valores, 'Texto', 0.5, 3.0,
+                                       valinit=1.0, valfmt='%.2f')
+
+            def atualizar_textos(fator):
+                """Ajusta as fontes dos textos da plotagem sem alterar os valores."""
+                for texto in ax.texts:
+                    if not hasattr(texto, '_tamanho_fonte_original'):
+                        texto._tamanho_fonte_original = texto.get_fontsize()
+                    texto.set_fontsize(texto._tamanho_fonte_original * fator)
+                fig.canvas.draw_idle()
+
+            controle_valores.on_changed(atualizar_textos)
+            self._controles.append(controle_valores)
+
+            area_escala_m = fig.add_axes([.86, .190, .10, .018])
+            eixos_escalas['Momento fletor'] = area_escala_m
+            slider_m = Slider(area_escala_m, 'M', 0.0, 5.0,
+                              valinit=1.0, valfmt='%.2f')
+            slider_m.on_changed(lambda fator: atualizar_momento(escala_momento * fator))
+            self._controles.append(slider_m)
+            # Sliders independentes dos esforços N e V.
+            for tipo, sigla, y_slider in (
+                ('Esforço normal', 'N', 0.155),
+                ('Esforço cortante', 'V', 0.120),
+            ):
+                info = diagramas_nv[tipo]
+                area_nv = fig.add_axes([.86, y_slider, .10, .018])
+                eixos_escalas[tipo] = area_nv
+                controle_nv = Slider(
+                    area_nv, sigla, 0.0,
+                    5.0,
+                    valinit=1.0, valfmt='%.2f'
+                )
+                controle_nv.on_changed(
+                    lambda fator, atualizar=info['atualizar'], base=info['fator']:
+                    atualizar(base * fator)
+                )
+                self._controles.append(controle_nv)
+
+
+
+            # Uma escala para ASL/ASL2 e outra para ASW_S.
+            for titulo, sigla, y_slider in (
+                ('Armadura longitudinal', 'Asl', 0.085),
+                ('Armadura transversal', 'Asw/s', 0.050),
+            ):
+                info = diagramas_armadura[titulo]
+                area_arm = fig.add_axes([.86, y_slider, .10, .018])
+                eixos_escalas[titulo] = area_arm
+                controle_arm = Slider(
+                    area_arm, sigla, 0.0,
+                    5.0,
+                    valinit=1.0, valfmt='%.2f'
+                )
+                controle_arm.on_changed(
+                    lambda fator, atualizar=info['atualizar'], base=info['fator']:
+                    atualizar(base * fator)
+                )
+                self._controles.append(controle_arm)
+
+            if linhas_deformada:
+                # Controle de amplificação.
+                area_slider = fig.add_axes([
+                    0.86, 0.015, 0.10, 0.018
+                ])
+
+                eixos_escalas['Deformada'] = area_slider
+                slider = Slider(
+                    ax=area_slider,
+                    label="Def.",
+                    valmin=0.0,
+                    valmax=5.0,
+                    valinit=1.0,
+                    valfmt="%.2f"
+                )
+
+                slider.on_changed(lambda fator: atualizar_deformada(escala_auto * fator))
+
+                self._controles.append(slider)
+
+                # Informação sobre os deslocamentos calculados.
+                no_max = max(
+                    nos,
+                    key=lambda no: np.hypot(
+                        *deslocamento_no(no)[:2]
+                    )
+                )
+
+                ux, uy, rz = deslocamento_no(no_max)
+
+                texto_resultados = (
+                    f"Nó {no_max.num}\n"
+                    f"ux = {ux:.4e}\n"
+                    f"uy = {uy:.4e}\n"
+                    f"θz = {rz:.4e} rad"
+                )
+
+                fig.text(
+                    0.08, 0.010,
+                    texto_resultados,
+                    fontsize=8,
+                    va="bottom",
+                    family="monospace"
+                )
+
+        # Respeita os estados iniciais dos checkboxes, inclusive quando
+        # nenhum diagrama estiver selecionado.
+        atualizar_visibilidade_escalas()
+
+        # Reaplica as escalas selecionadas pelo usuário após recriar
+        # os artistas. Não altera os estados dos checkboxes.
+        if escalas_iniciais:
+            for controle in self._controles:
+                if isinstance(controle, Slider):
+                    rotulo = controle.label.get_text()
+                    chave = rotulo
+                    if chave not in escalas_iniciais:
+                        chave = {'q': 'Cargas', 'Fx,Fy,Mz': 'Cargas',
+                                 'Texto': 'Valores'}.get(rotulo, rotulo)
+                    if chave in escalas_iniciais:
+                        valor = float(escalas_iniciais[chave])
+                        if controle.valmin <= valor <= controle.valmax:
+                            controle.set_val(valor)
+
+
+
+    @staticmethod
+    def _coordenadas_deformadas(coordenadas, deslocamentos, fator:float):
+        """
+        Obtém as coordenadas gráficas da deformada amplificada.
+
+        Args:
+
+            coordenadas: coordenadas originais
+            deslocamentos: deslocamentos calculados pela estrutura
+            fator: fator de amplificação gráfica
+
+        Returns:
+
+            Coordenadas deformadas.
+        """
+
+        return coordenadas + fator * deslocamentos
 
     @staticmethod
     def _trechos_geometricos(barras):
@@ -783,38 +1172,6 @@ class Visualizacao:
                 vistos.add(chave)
                 saida.append((no, valor, barra))
         return saida
-
-    def calcular_momento_barra(self, barra, n_pontos=50):
-        """
-            Obtém a interpolação gráfica dos momentos internos da barra.
-
-            Args:
-                barra: Elemento estrutural com esforços de extremidade.
-                n_pontos: Número de pontos usados na representação.
-
-            Returns:
-                Tupla com as posições locais e os momentos interpolados.
-
-            Raises:
-                ValueError: Se o comprimento ou o vetor de esforços for inválido.
-
-            Notes:
-                A interpolação é linear entre -fl[2] e fl[5] e não
-                representa necessariamente a distribuição exata sob cargas.
-        """
-        import numpy as np
-
-        L = float(barra.L)
-        if L <= 0:
-            raise ValueError(f"Barra {barra.num} com comprimento invalido.")
-        fl = np.asarray(barra.esforcos_exibicao, dtype=float).ravel()
-        if fl.size < 6:
-            raise ValueError(f"Barra {barra.num}: barra.fl deve ter 6 componentes.")
-
-        x = np.linspace(0.0, L, n_pontos)
-        Mi, Mj = -fl[2], fl[5]
-        M = Mi + (Mj - Mi) * (x / L)
-        return x, M
 
     def desenhar_geometria(self, mostrar_nos=False, mostrar_barras=False,
                        mostrar_apoios=True, ax=None, controles=True,
@@ -927,6 +1284,208 @@ class Visualizacao:
         escala = max(dx, dy, 1.0)
         tam_apoio = 0.018 * escala
 
+        geometria_viga, m = self._desenhar_contorno(ax, nos)
+
+        grupos = self._desenhar_modelo_estrutural(ax, barras, nos, tam_apoio, xmax, xmin, xs, ys)
+
+        self._artistas_escala_cargas = []
+        self._artistas_escala_distribuidas = []
+        cargas = self._desenhar_cargas_distribuidas(ax, escala, grupos)
+
+        self._desenhar_cargas_nodais(ax, escala, grupos, nos)
+
+        solicitacoes, trechos, escala_momento, atualizar_momento = self._desenhar_momento_fletor(ax, barras, cargas, decalagem_automatica, escala, fig, grupos)
+
+        diagramas_nv = self._desenhar_esforcos_normal_cortante(ax, escala, fig, grupos, solicitacoes, trechos)
+
+        diagramas_armadura = self._desenhar_diagramas_armaduras(ax, barras, escala, fig, grupos, trechos)
+
+        linhas_deformada, escala_auto, atualizar_deformada, deslocamento_no = self._desenhar_deformada_viga(ax, escala, fig, nos)
+
+        atualizar_faixas_n1_n2, artistas_n1_n2, artistas_banzos, artistas_alertas_apoios = self._desenhar_detalhamento_longitudinal(ancoragem_apoios, ancoragem_automatica, ax, boa_aderencia, decalagem_automatica, grupos, m)
+
+        self._desenhar_detalhamento_transversal(ax, m, grupos)
+
+        grupos['Geometria da viga'] = geometria_viga
+
+        # ------------------------------------------------------------------
+        # CONFIGURAÇÃO DE VISIBILIDADE E CONTROLES
+        # ------------------------------------------------------------------
+        # Os rótulos numéricos são controlados por uma única opção "Valores".
+        # As coleções de artistas continuam separadas internamente.
+        estados = {
+            'Geometria da viga': False,
+            'Modelo estrutural': True,
+            'Nós': True,
+            'Números dos nós': mostrar_nos,
+            'Números das barras': mostrar_barras,
+            'Apoios': mostrar_apoios if estados_iniciais is None else None,
+            'Cargas distribuídas': True,
+            'Forças nodais': True,
+            'Momentos nodais': True,
+            'Deformada': False,
+            'Momento fletor': False,
+            'Diagrama decalado': False,
+            'Esforço normal': False,
+            'Esforço cortante': False,
+            'Armadura longitudinal': False,
+            'Detalhamento longitudinal': False,
+            'Detalhamento transversal': False,
+            'Armadura transversal': False,
+            'Valores': False,
+        }
+        # Relaciona os rótulos da interface aos grupos de artistas internos.
+        # Os dois diagramas de armadura têm nomes distintos do detalhamento.
+        nomes_internos_checkbox = {
+            'Esforço Normal': 'Esforço normal',
+            'Diagrama As longitudinal': 'Armadura longitudinal',
+            'Diagrama As transversal': 'Armadura transversal',
+            'Armadura longitudinal': 'Detalhamento longitudinal',
+            'Armadura transversal': 'Detalhamento transversal',
+        }
+
+        # Ao reconstruir a figura, preserva os estados sem acionar callbacks.
+        if estados_iniciais is not None:
+            estados.update({chave: bool(valor) for chave, valor in
+                            estados_iniciais.items() if chave in estados})
+
+        # Os estados fornecidos explicitamente têm prioridade sobre os padrões.
+        # A configuração antiga continua disponível para compatibilidade.
+        if checkbox_iniciais is not None:
+            if not isinstance(checkbox_iniciais, dict):
+                raise TypeError('checkbox_iniciais deve ser um dicionário.')
+
+            for rotulo, marcado in checkbox_iniciais.items():
+                nome = nomes_internos_checkbox.get(rotulo, rotulo)
+                if nome not in estados:
+                    raise ValueError(f'Checkbox desconhecido: {rotulo!r}.')
+                estados[nome] = bool(marcado)
+
+        # Configuração simplificada: parâmetros booleanos da chamada.
+        # None significa que o estado padrão (ou restaurado) é preservado.
+        opcoes_simples = {
+            # Geometria, modelo e identificação dos elementos.
+            'Geometria da viga': mostrar_geometria,
+            'Modelo estrutural': mostrar_modelo,
+            'Nós': mostrar_pontos_nos,
+            'Números dos nós': mostrar_numeros_nos,
+            'Números das barras': mostrar_numeros_barras,
+            'Apoios': mostrar_apoios,
+
+            # Carregamentos aplicados ao modelo.
+            'Cargas distribuídas': mostrar_cargas_distribuidas,
+            'Forças nodais': mostrar_forcas_nodais,
+            'Momentos nodais': mostrar_momentos_nodais,
+
+            # Resultados da análise estrutural.
+            'Deformada': mostrar_deformada,
+            'Momento fletor': mostrar_momento,
+            'Diagrama decalado': mostrar_diagrama_decalado,
+            'Esforço normal': mostrar_normal,
+            'Esforço cortante': mostrar_cortante,
+
+            # Diagramas de armadura e detalhamentos.
+            'Armadura longitudinal': mostrar_diagrama_as_longitudinal,
+            'Armadura transversal': mostrar_diagrama_as_transversal,
+            'Detalhamento longitudinal': mostrar_armadura_longitudinal,
+            'Detalhamento transversal': mostrar_armadura_transversal,
+            'Valores': mostrar_valores,
+        }
+
+        for nome, marcado in opcoes_simples.items():
+            if marcado is not None:
+                estados[nome] = bool(marcado)
+
+        if mostrar_armaduras is not None:
+            estados['Detalhamento longitudinal'] = bool(mostrar_armaduras)
+            estados['Detalhamento transversal'] = bool(mostrar_armaduras)
+
+        # O nome curto tem prioridade quando os dois forem informados.
+        if mostrar_escalas is not None:
+            mostrar_controles_escala = bool(mostrar_escalas)
+
+        grupos['Deformada'] = linhas_deformada
+        # Inicialização: artistas não controlados diretamente ficam ocultos.
+        for nome, artistas in grupos.items():
+            visivel = estados.get(nome, False)
+            for artista in artistas:
+                artista.set_visible(visivel)
+
+        # Os valores das cargas dependem de ambos os estados, mesmo sem controles.
+        for nome_valores, nome_cargas in (
+                ('Valores das cargas distribuídas', 'Cargas distribuídas'),
+                ('Valores das forças nodais', 'Forças nodais'),
+                ('Valores dos momentos nodais', 'Momentos nodais')):
+            for artista in grupos[nome_valores]:
+                artista.set_visible(estados['Valores'] and estados[nome_cargas])
+
+        margem_x = max(dx * 0.025, escala * 0.015)
+        margem_y = max(dy * 0.15, escala * 0.065)
+        # Reserva espaço para as pistas externas, inclusive após alternar níveis.
+        if hasattr(m, 'h') and hasattr(m, 'ap1'):
+            margem_pistas = max(38.0, float(m.h) * 0.48) + 5 * max(32.0, float(m.h) * 0.40)
+            ymin = min(ymin, -float(m.h) / 2 - margem_pistas)
+            ymax = max(ymax, float(m.h) / 2 + margem_pistas)
+        limites = ((xmin-margem_x, xmax+margem_x),
+                   (ymin-margem_y, ymax+margem_y))
+        ax.set_xlim(*limites[0])
+        ax.set_ylim(*limites[1])
+        ax.set_aspect('equal', adjustable='datalim')
+        ax.set_xlabel('x (unidade do modelo)')
+        ax.set_ylabel('y (unidade do modelo)')
+        ax.set_title('Modelo estrutural — geometria e apoios')
+        ax.grid(False)
+
+        # Zoom com a roda do mouse, centrado na posição do cursor.
+        # Funciona apenas sobre a área do gráfico, não sobre os controles.
+        def zoom_scroll(event):
+            if event.inaxes is not ax or event.xdata is None or event.ydata is None:
+                return
+            if event.button == 'up':
+                fator = 1.0 / 1.2  # Aproximar.
+            elif event.button == 'down':
+                fator = 1.2        # Afastar.
+            else:
+                return
+
+            x0, x1 = ax.get_xlim()
+            y0, y1 = ax.get_ylim()
+            xc, yc = float(event.xdata), float(event.ydata)
+            # Mantém o ponto sob o cursor na mesma posição relativa.
+            novo_x0 = xc - (xc - x0) * fator
+            novo_x1 = xc + (x1 - xc) * fator
+            novo_y0 = yc - (yc - y0) * fator
+            novo_y1 = yc + (y1 - yc) * fator
+            # Evita limites degenerados em aproximações extremas.
+            if abs(novo_x1 - novo_x0) < 1e-9 or abs(novo_y1 - novo_y0) < 1e-9:
+                return
+            ax.set_xlim(novo_x0, novo_x1)
+            ax.set_ylim(novo_y0, novo_y1)
+            fig.canvas.draw_idle()
+
+        # Guarda a referência à conexão para permitir desconexão futura.
+        self._zoom_scroll_cid = fig.canvas.mpl_connect('scroll_event', zoom_scroll)
+
+        if controles:
+            self._criar_controles_viga(fig, ax, grupos, estados, nomes_internos_checkbox, limites, m, mostrar_controles_escala, escala_momento, atualizar_momento, diagramas_nv, diagramas_armadura, linhas_deformada, atualizar_deformada, escala_auto, nos, deslocamento_no, escalas_iniciais, atualizar_faixas_n1_n2, artistas_n1_n2, artistas_banzos, artistas_alertas_apoios)
+
+        return fig, ax
+
+
+    def _desenhar_contorno(self, ax, nos) -> tuple:
+        """
+        Desenha o contorno da viga, pilares e aberturas.
+
+        Args:
+
+            ax: eixos Matplotlib
+            nos: lista de nós
+
+        Returns:
+
+            geometria_viga, m.
+        """
+
         # ------------------------------------------------------------------
         # GEOMETRIA DA VIGA E ABERTURAS
         # ------------------------------------------------------------------
@@ -1003,11 +1562,38 @@ class Visualizacao:
                 ax.add_patch(bloco)
                 geometria_viga.append(bloco)
 
+        return geometria_viga, m
+
+    def _desenhar_modelo_estrutural(self, ax, barras, nos, tam_apoio, xmax, xmin, xs, ys) -> dict:
+        """
+        Desenha barras, nós, numeração e apoios.
+
+        Args:
+
+            ax: eixos Matplotlib
+            barras: lista de barras
+            nos: lista de nós
+            tam_apoio: tam apoio
+            xmax: xmax
+            xmin: xmin
+            xs: xs
+            ys: ys
+
+        Returns:
+
+            grupos.
+        """
+
+        from matplotlib.patches import Circle
+        from matplotlib.patches import Polygon
+        from matplotlib.patches import Rectangle
         # ------------------------------------------------------------------
         # GRUPOS DE ARTISTAS E MODELO ESTRUTURAL
         # ------------------------------------------------------------------
         grupos = {'Modelo estrutural': [], 'Nós': [], 'Números dos nós': [], 'Números das barras': [],
-                  'Apoios': [], 'Cargas distribuídas': [], 'Forças nodais': [], 'Momentos nodais': []}
+                  'Apoios': [], 'Cargas distribuídas': [], 'Forças nodais': [], 'Momentos nodais': [],
+                  'Valores das cargas distribuídas': [],
+                  'Valores das forças nodais': [], 'Valores dos momentos nodais': []}
 
         for barra in barras:
             xi, yi = barra.noi.x, barra.noi.y
@@ -1101,6 +1687,23 @@ class Visualizacao:
                     ax.add_patch(artista)
             grupos['Apoios'].extend(artistas)
 
+        return grupos
+
+    def _desenhar_cargas_distribuidas(self, ax, escala, grupos):
+        """
+        Desenha os carregamentos distribuídos.
+
+        Args:
+
+            ax: eixos Matplotlib
+            escala: dimensão de referência gráfica
+            grupos: dicionário de artistas gráficos
+
+        Returns:
+
+            cargas.
+        """
+
         # ------------------------------------------------------------------
         # CARREGAMENTOS DISTRIBUÍDOS
         # ------------------------------------------------------------------
@@ -1112,6 +1715,8 @@ class Visualizacao:
 
         cargas = getattr(self.modelo, 'carregamentos', [])
         segmentos = []
+        registros = getattr(self, '_artistas_escala_distribuidas', [])
+        maior = max((max(abs(c.w1), abs(c.w2)) for c in cargas if hasattr(c, "lw")), default=1.0) or 1.0
 
         cor_carga = '#b83280'
         comprimento_seta = escala * 0.045
@@ -1162,7 +1767,7 @@ class Visualizacao:
                 y = yi + ey * s
 
                 sinal = 1 if w > 0 else -1
-                altura = comprimento_seta * sinal
+                altura = comprimento_seta * w / maior
 
                 origem = (x + nx * altura, y + ny * altura)
 
@@ -1177,6 +1782,7 @@ class Visualizacao:
 
                 ax.add_patch(seta)
                 grupos['Cargas distribuídas'].append(seta)
+                registros.append(('seta', seta, (x, y), origem, (x, y), 9))
 
             # Linha que une as origens das setas.
             w_ini = intensidade(inicio)
@@ -1187,8 +1793,8 @@ class Visualizacao:
                 y = yi + ey * s
                 sinal = 1 if w > 0 else -1
                 return (
-                    x + nx * comprimento_seta * sinal,
-                    y + ny * comprimento_seta * sinal
+                    x + nx * comprimento_seta * w / maior,
+                    y + ny * comprimento_seta * w / maior
                 )
 
             p1 = ponto_externo(inicio, w_ini)
@@ -1202,70 +1808,88 @@ class Visualizacao:
                 zorder=3
             )
             grupos['Cargas distribuídas'].append(linha)
+            registros.append(('linha', linha, ((xi + ex * inicio, yi + ey * inicio),
+                                                (xi + ex * fim, yi + ey * fim)), (p1, p2)))
 
-            # Dados para agrupar as etiquetas das cargas.
-            if abs(carga.w1 - carga.w2) < 1e-10:
-                segmentos.append({
-                    'x': (xi + xj) / 2,
-                    'y': (yi + yj) / 2,
-                    'valor': carga.w1,
-                    'nx': nx,
-                    'ny': ny
-                })
-            else:
-                xm = (p1[0] + p2[0]) / 2
-                ym = (p1[1] + p2[1]) / 2
-                etiqueta = ax.annotate(
-                    f'q: {carga.w1:g} a {carga.w2:g}',
-                    (xm, ym),
-                    xytext=(0, 9),
-                    textcoords='offset points',
-                    ha='center',
-                    fontsize=8,
-                    color=cor_carga
-                )
-                grupos['Cargas distribuídas'].append(etiqueta)
+            # Registra os limites e intensidades reais de cada segmento.
+            segmentos.append({
+                'inicio': (xi + ex * inicio, yi + ey * inicio),
+                'fim': (xi + ex * fim, yi + ey * fim),
+                'w1': w_ini,
+                'w2': w_fim,
+                'inclinacao': (w_fim - w_ini) / (fim - inicio),
+                'normal': (nx, ny)
+            })
 
-        # Agrupa etiquetas de cargas uniformes em faixas horizontais.
-        # Uma etiqueta por faixa de mesma intensidade e orientação.
-        grupos_etiquetas = {}
+        # Agrupa segmentos contíguos, colineares e com a mesma lei de carga.
+        # A ordenação pela projeção no eixo local independe da ordem das barras.
+        from math import isclose, hypot
+
+        segmentos.sort(key=lambda s: (
+            round(s['normal'][0], 8), round(s['normal'][1], 8),
+            round(sum(a * b for a, b in zip(s['inicio'], s['normal'])), 8),
+            s['inicio'][0] * s['normal'][1] - s['inicio'][1] * s['normal'][0]
+        ))
+        faixas = []
 
         for seg in segmentos:
-            chave = (
-                round(seg['y'], 5),
-                round(seg['valor'], 8),
-                round(seg['nx'], 5),
-                round(seg['ny'], 5)
-            )
-            grupos_etiquetas.setdefault(chave, []).append(seg)
+            anterior = faixas[-1] if faixas else None
+            if (anterior is not None
+                    and hypot(*(a - b for a, b in zip(anterior['fim'], seg['inicio']))) <= 1e-7
+                    and hypot(*(a - b for a, b in zip(anterior['normal'], seg['normal']))) <= 1e-8
+                    and isclose(anterior['w2'], seg['w1'], rel_tol=1e-8, abs_tol=1e-10)
+                    and isclose(anterior['inclinacao'], seg['inclinacao'], rel_tol=1e-8, abs_tol=1e-10)):
+                anterior['fim'] = seg['fim']
+                anterior['w2'] = seg['w2']
+            else:
+                faixas.append(seg.copy())
 
-        for chave, itens in grupos_etiquetas.items():
-            xmedio = sum(s['x'] for s in itens) / len(itens)
-            ymedio = sum(s['y'] for s in itens) / len(itens)
-            valor = itens[0]['valor']
+        # Uma etiqueta central para cargas uniformes e duas nas extremidades
+        # para cargas variáveis, inclusive triangulares.
+        for faixa in faixas:
+            nx, ny = faixa['normal']
+            w1, w2 = faixa['w1'], faixa['w2']
+            if isclose(w1, w2, rel_tol=1e-8, abs_tol=1e-10):
+                centro = tuple((a + b) / 2 for a, b in zip(faixa['inicio'], faixa['fim']))
+                pontos = [(centro, w1, 'center')]
+            else:
+                pontos = [(faixa['inicio'], w1, 'left'),
+                          (faixa['fim'], w2, 'right')]
 
-            nx = itens[0]['nx']
-            ny = itens[0]['ny']
-            sinal = 1 if valor > 0 else -1
+            for (x, y), valor, alinhamento in pontos:
+                altura = comprimento_seta * valor / maior
+                sinal = 1 if valor >= 0 else -1
+                etiqueta = ax.annotate(
+                    f'{valor:.3f}'.rstrip('0').rstrip('.'),
+                    (x + nx * altura, y + ny * altura),
+                    xytext=(nx * sinal * 2, ny * sinal * 2),
+                    textcoords='offset points',
+                    fontsize=9,
+                    fontweight='bold',
+                    color=cor_carga,
+                    ha=alinhamento,
+                    va='bottom' if ny * sinal >= 0 else 'top',
+                    zorder=5
+                )
+                grupos['Valores das cargas distribuídas'].append(etiqueta)
+                registros.append(('texto', etiqueta, (x, y), etiqueta.xy))
 
-            posicao = (
-                xmedio + nx * sinal * comprimento_seta * 1.25,
-                ymedio + ny * sinal * comprimento_seta * 1.25
-            )
+        return cargas
 
-            etiqueta = ax.annotate(
-                f'q = {valor:g}',
-                posicao,
-                fontsize=9,
-                fontweight='bold',
-                color=cor_carga,
-                ha='center',
-                va='center',
-                zorder=5
-            )
+    def _desenhar_cargas_nodais(self, ax, escala, grupos, nos) -> None:
+        """
+        Desenha forças e momentos nodais.
 
-            grupos['Cargas distribuídas'].append(etiqueta)
+        Args:
 
+            ax: eixos Matplotlib
+            escala: dimensão de referência gráfica
+            grupos: dicionário de artistas gráficos
+            nos: lista de nós
+        """
+
+        from matplotlib.patches import Arc
+        from matplotlib.patches import FancyArrowPatch
         # ------------------------------------------------------------------
         # FORÇAS E MOMENTOS NODAIS
         # ------------------------------------------------------------------
@@ -1285,7 +1909,10 @@ class Visualizacao:
                 anot = ax.annotate(f'{valor:g}', origem, xytext=desloc,
                                    textcoords='offset points', fontsize=8,
                                    color='#198754', ha='center')
-                grupos['Forças nodais'].append(anot)
+                grupos['Valores das forças nodais'].append(anot)
+                self._artistas_escala_cargas.extend((
+                    ('seta', seta, (no.x, no.y), origem, (no.x, no.y), 12),
+                    ('texto', anot, (no.x, no.y), origem)))
             if abs(no.Mz) > 1e-12:
                 raio = escala*.027
                 arco = Arc((no.x,no.y), 2*raio, 2*raio, theta1=25, theta2=315,
@@ -1304,11 +1931,37 @@ class Visualizacao:
                                         color='#b8860b', zorder=8)
                 ax.add_patch(seta)
                 grupos['Momentos nodais'].append(seta)
-                anot = ax.annotate(f'M={no.Mz:g}', (no.x,no.y),
+                anot = ax.annotate(f'{no.Mz:g}', (no.x,no.y),
                                    xytext=(12,15), textcoords='offset points',
                                    fontsize=8, color='#b8860b')
-                grupos['Momentos nodais'].append(anot)
+                grupos['Valores dos momentos nodais'].append(anot)
+                self._artistas_escala_cargas.extend((
+                    ('arco', arco, raio),
+                    ('seta', seta, (no.x, no.y),
+                     (ponta[0]-tang[0]*raio*.35, ponta[1]-tang[1]*raio*.35), ponta, 11),
+                    ('offset', anot, (12, 15))))
 
+
+    def _desenhar_momento_fletor(self, ax, barras, cargas, decalagem_automatica, escala, fig, grupos) -> tuple:
+        """
+        Desenha o momento fletor e a envoltória decalada.
+
+        Args:
+
+            ax: eixos Matplotlib
+            barras: lista de barras
+            cargas: cargas
+            decalagem_automatica: decalagem automatica
+            escala: dimensão de referência gráfica
+            fig: figura Matplotlib
+            grupos: dicionário de artistas gráficos
+
+        Returns:
+
+            solicitacoes, trechos, escala_momento, atualizar_momento.
+        """
+
+        import numpy as np
         # ============================================================
         # DIAGRAMA DE MOMENTO FLETOR
         # ============================================================
@@ -1316,8 +1969,12 @@ class Visualizacao:
         etiquetas_momento = []
         dados_momento = []
         extremos = []
-        for barra in barras:
-            x_local, M = self.calcular_momento_barra(barra)
+        solicitacoes = self.modelo.portico.calcula_solicitacoes_internas(cargas)
+        # Mantém os esforços das barras fictícias ocultos na apresentação.
+        solicitacoes = [(b, x, np.zeros_like(N), np.zeros_like(V), np.zeros_like(M))
+                        if getattr(b, "ficticia", False) else (b, x, N, V, M)
+                        for b, x, N, V, M in solicitacoes]
+        for barra, x_local, N, V, M in solicitacoes:
             xi, yi = barra.noi.x, barra.noi.y
             dx_b = barra.noj.x - xi
             dy_b = barra.noj.y - yi
@@ -1327,53 +1984,12 @@ class Visualizacao:
             c, s = dx_b/L, dy_b/L
             dados_momento.append((barra, xi, yi, c, s, x_local, M))
             if not getattr(barra, 'ficticia', False):
-                extremos.extend([(float(M[0]), barra.num, 'i'),
-                                 (float(M[-1]), barra.num, 'j')])
+                extremos.extend((float(M[k]), barra.num, float(x_local[k]))
+                                for k in (np.argmin(M), np.argmax(M)))
 
-        # Envoltória decaladada de M: para cada x, busca os maiores valores
-        # positivos e negativos no intervalo [x-a_l, x+a_l]. A envoltória
-        # é calculada por região contínua, sem atravessar lacunas da malha.
-        # Esta visualização não substitui a verificação normativa da decalagem.
-        from .escalonamento_n1_n2 import distancia_decalagem
-
-        def decalagem_barra(barra):
-            return distancia_decalagem(
-                barra, automatica=decalagem_automatica,
-                manual_cm=(self.decalagem_cm if self._decalagem_manual else None))
-
-        dados_decalados = []
-        # Amostragem por alinhamento (mesma ordenada da viga), para não
-        # misturar diagramas de banzos e montantes de aberturas.
-        for barra, xi, yi, c, s, x_local, M in dados_momento:
-            if getattr(barra, 'ficticia', False) or abs(s) > 1e-7:
-                dados_decalados.append((np.array(M), np.array(M)))
-                continue
-            a_l = decalagem_barra(barra)
-            xs = xi + c * x_local
-            candidatos = []
-            for outra, xj, yj, cj, sj, localj, mj in dados_momento:
-                if (getattr(outra, 'ficticia', False) or abs(sj) > 1e-7
-                        or abs(yj-yi) > 1e-5):
-                    continue
-                xx = xj + cj * localj
-                ordem = np.argsort(xx)
-                candidatos.append((xx[ordem], np.asarray(mj)[ordem]))
-            positivos, negativos = [], []
-            for x in xs:
-                valores = []
-                for xx, mm in candidatos:
-                    esquerda = max(float(xx[0]), float(x-a_l))
-                    direita = min(float(xx[-1]), float(x+a_l))
-                    if direita < esquerda - 1e-8:
-                        continue
-                    interior = mm[(xx >= esquerda) & (xx <= direita)]
-                    valores.extend(interior.tolist())
-                    valores.extend(np.interp([esquerda, direita], xx, mm).tolist())
-                if not valores:
-                    valores = [float(np.interp(x, xs, M))]
-                positivos.append(max(0.0, max(valores)))
-                negativos.append(min(0.0, min(valores)))
-            dados_decalados.append((np.array(positivos), np.array(negativos)))
+        dados_decalados = calcula_momentos_decalados(
+            dados_momento, decalagem_automatica,
+            self.decalagem_cm if self._decalagem_manual else None)
 
         Mmax = max((np.max(np.abs(d[6])) for d in dados_momento), default=0.0)
         escala_momento = 0.06 * escala / Mmax if Mmax > 1e-12 else 1.0
@@ -1420,13 +2036,18 @@ class Visualizacao:
             etiquetas_momento.append((anot, xb, yb, c, sn, valor))
 
         # Extremos globais continuam disponíveis no controle independente.
-        if rotulos_m:
-            for nome, item in (('Mmín', min(rotulos_m, key=lambda r: r[1])),
-                               ('Mmáx', max(rotulos_m, key=lambda r: r[1]))):
-                no, valor, barra = item
+        candidatos = [(float(M[k]), barra, float(x_local[k]))
+                      for barra, _, _, _, _, x_local, M in dados_momento
+                      if not getattr(barra, 'ficticia', False)
+                      for k in (np.argmin(M), np.argmax(M))]
+        if candidatos:
+            for nome, item in (('Mmín', min(candidatos, key=lambda r: r[0])),
+                               ('Mmáx', max(candidatos, key=lambda r: r[0]))):
+                valor, barra, x_local = item
                 c = (barra.noj.x-barra.noi.x)/barra.L
                 sn = (barra.noj.y-barra.noi.y)/barra.L
-                xb, yb = float(no.x), float(no.y)
+                xb = barra.noi.x + c*x_local
+                yb = barra.noi.y + sn*x_local
                 anot = ax.annotate(f'{nome} = {valor:.4g}', (xb, yb),
                                    xytext=(9, -15 if valor >= 0 else 12),
                                    textcoords='offset points', fontsize=8,
@@ -1468,8 +2089,29 @@ class Visualizacao:
         else:
             texto_extremos = 'Momentos indisponíveis'
 
+        return solicitacoes, trechos, escala_momento, atualizar_momento
+
+    def _desenhar_esforcos_normal_cortante(self, ax, escala, fig, grupos, solicitacoes, trechos) -> dict:
+        """
+        Desenha os diagramas de esforço normal e cortante.
+
+        Args:
+
+            ax: eixos Matplotlib
+            escala: dimensão de referência gráfica
+            fig: figura Matplotlib
+            grupos: dicionário de artistas gráficos
+            solicitacoes: solicitações internas das barras
+            trechos: trechos geométricos das barras
+
+        Returns:
+
+            diagramas_nv.
+        """
+
+        import numpy as np
         # ============================================================
-        # DIAGRAMAS DE ESFORCO NORMAL E CORTANTE (somente barra.fl)
+        # DIAGRAMAS DE ESFORCO NORMAL E CORTANTE
         # ============================================================
         diagramas_nv = {}
         for tipo, componentes, cor in (
@@ -1477,35 +2119,29 @@ class Visualizacao:
             ('Esforço cortante', (1, 4), '#e07b18'),
         ):
             dados = []
-            for barra in barras:
-                fl = np.asarray(barra.esforcos_exibicao, dtype=float).ravel()
-                if fl.size < 6:
-                    raise ValueError(f'Barra {barra.num}: fl deve ter 6 componentes.')
+            for barra, x, N, V, M in solicitacoes:
                 xi, yi = barra.noi.x, barra.noi.y
                 vx = barra.noj.x - xi
                 vy = barra.noj.y - yi
                 L = np.hypot(vx, vy)
                 if L <= 0:
                     continue
-                # Esforços internos: sinais nas extremidades opostos
-                # aos esforços nodais de ação do elemento no nó inicial.
-                qi, qj = -float(fl[componentes[0]]), float(fl[componentes[1]])
-                dados.append((barra, xi, yi, vx/L, vy/L, L, qi, qj))
+                q = N if componentes == (0, 3) else V
+                dados.append((barra, xi, yi, vx/L, vy/L, x, q))
 
-            qmax = max((max(abs(d[6]), abs(d[7])) for d in dados), default=0.0)
+            qmax = max((np.max(np.abs(d[6])) for d in dados), default=0.0)
             fator_auto = 0.06 * escala / qmax if qmax > 1e-12 else 1.0
             objetos, etiquetas, pontos_vistos = [], [], set()
-            for barra, xi, yi, c, s, L, qi, qj in dados:
-                xb = np.array([xi, xi + c*L])
-                yb = np.array([yi, yi + s*L])
-                q = np.array([qi, qj])
+            for barra, xi, yi, c, s, x, q in dados:
+                xb = xi + c*x
+                yb = yi + s*x
                 linha, = ax.plot([], [], color=cor, lw=1.8, zorder=7,
                                  visible=False)
                 preenchimento = ax.fill([], [], color=cor, alpha=0.13,
                                          zorder=3, visible=False)[0]
                 objetos.append((linha, preenchimento, xb, yb, c, s, q))
-            valores_nv = {id(b): (qi, qj)
-                          for b, _, _, _, _, _, qi, qj in dados}
+            valores_nv = {id(b): (float(q[0]), float(q[-1]))
+                          for b, _, _, _, _, _, q in dados}
             for no, valor, barra in self._pontos_rotulo_trechos(trechos, valores_nv):
                 c = (barra.noj.x-barra.noi.x)/barra.L
                 sn = (barra.noj.y-barra.noi.y)/barra.L
@@ -1538,6 +2174,27 @@ class Visualizacao:
                 'nome_valores': 'Valores ' + ('N' if tipo == 'Esforço normal' else 'V'),
             }
 
+        return diagramas_nv
+
+    def _desenhar_diagramas_armaduras(self, ax, barras, escala, fig, grupos, trechos) -> dict:
+        """
+        Desenha os diagramas de áreas de armadura.
+
+        Args:
+
+            ax: eixos Matplotlib
+            barras: lista de barras
+            escala: dimensão de referência gráfica
+            fig: figura Matplotlib
+            grupos: dicionário de artistas gráficos
+            trechos: trechos geométricos das barras
+
+        Returns:
+
+            diagramas_armadura.
+        """
+
+        import numpy as np
         # ============================================================
         # ARMADURAS: pontos i e j ligados por retas.
         # ASL acompanha o sinal do momento em cada extremidade:
@@ -1669,6 +2326,26 @@ class Visualizacao:
                 'nome_valores': nome_valores,
             }
 
+        return diagramas_armadura
+
+    def _desenhar_deformada_viga(self, ax, escala, fig, nos) -> tuple:
+        """
+        Desenha a deformada e prepara sua atualização gráfica.
+
+        Args:
+
+            ax: eixos Matplotlib
+            escala: dimensão de referência gráfica
+            fig: figura Matplotlib
+            nos: lista de nós
+
+        Returns:
+
+            linhas_deformada, escala_auto, atualizar_deformada, deslocamento_no.
+        """
+
+        import numpy as np
+        deslocamento_no = None
         # ============================================================
         # DEFORMADA DA ESTRUTURA
         # ============================================================
@@ -1693,67 +2370,19 @@ class Visualizacao:
                     "O vetor de deslocamentos contém valores inválidos."
                 )
 
-            # Associação entre nós e posições no vetor global.
-            # Pressupõe a mesma ordem utilizada na montagem da matriz.
-            indice_no = {
-                id(no): i for i, no in enumerate(nos)
-            }
-
+            # Deslocamentos nodais para a informação de resultados.
             def deslocamento_no(no):
-                i = 3 * indice_no[id(no)]
+                i = 3 * (no.num - 1)
                 return u[i:i + 3]
 
-            max_u = max(
-                np.hypot(*deslocamento_no(no)[:2])
-                for no in nos
-            )
+            max_u = np.max(np.hypot(u[0::3], u[1::3]), initial=0.0)
 
             if max_u > 1e-14:
                 escala_auto = 0.05 * escala / max_u
 
-            for barra in barras:
-                xi, yi = barra.noi.x, barra.noi.y
-                xj, yj = barra.noj.x, barra.noj.y
+            dados_deformada = portico.calcula_deformada(40)
 
-                dx_b = xj - xi
-                dy_b = yj - yi
-                L = np.hypot(dx_b, dy_b)
-
-                if L <= 0:
-                    continue
-
-                c = dx_b / L
-                s = dy_b / L
-
-                ui = deslocamento_no(barra.noi)
-                uj = deslocamento_no(barra.noj)
-
-                # Deslocamentos globais -> locais.
-                u1 = c * ui[0] + s * ui[1]
-                v1 = -s * ui[0] + c * ui[1]
-                t1 = ui[2]
-
-                u2 = c * uj[0] + s * uj[1]
-                v2 = -s * uj[0] + c * uj[1]
-                t2 = uj[2]
-
-                r = np.linspace(0, 1, 40)
-
-                # Interpolação axial linear.
-                ua = (1-r)*u1 + r*u2
-
-                # Interpolação transversal de Hermite.
-                H1 = 1 - 3*r**2 + 2*r**3
-                H2 = L*(r - 2*r**2 + r**3)
-                H3 = 3*r**2 - 2*r**3
-                H4 = L*(-r**2 + r**3)
-
-                va = H1*v1 + H2*t1 + H3*v2 + H4*t2
-
-                dados_deformada.append(
-                    (xi, yi, c, s, L, r, ua, va)
-                )
-
+            for barra, coordenadas, deslocamentos in dados_deformada:
                 linha, = ax.plot(
                     [], [],
                     color="crimson",
@@ -1768,15 +2397,9 @@ class Visualizacao:
             for linha, dados in zip(
                 linhas_deformada, dados_deformada
             ):
-                xi, yi, c, s, L, r, ua, va = dados
-
-                xl = L*r + fator*ua
-                yl = fator*va
-
-                x = xi + c*xl - s*yl
-                y = yi + s*xl + c*yl
-
-                linha.set_data(x, y)
+                barra, coordenadas, deslocamentos = dados
+                pontos = self._coordenadas_deformadas(coordenadas, deslocamentos, fator)
+                linha.set_data(pontos[:, 0], pontos[:, 1])
 
             fig.canvas.draw_idle()
 
@@ -1785,27 +2408,52 @@ class Visualizacao:
 
 
 
+        return linhas_deformada, escala_auto, atualizar_deformada, deslocamento_no
+
+    def _desenhar_detalhamento_longitudinal(self, ancoragem_apoios, ancoragem_automatica, ax, boa_aderencia, decalagem_automatica, grupos, m) -> tuple:
+        """
+        Desenha as armaduras longitudinais e prepara sua atualização.
+
+        Args:
+
+            ancoragem_apoios: ancoragem apoios
+            ancoragem_automatica: ancoragem automatica
+            ax: eixos Matplotlib
+            boa_aderencia: boa aderencia
+            decalagem_automatica: decalagem automatica
+            grupos: dicionário de artistas gráficos
+            m: modelo da viga
+
+        Returns:
+
+            atualizar_faixas_n1_n2, artistas_n1_n2, artistas_banzos, artistas_alertas_apoios.
+        """
+
+        atualizar_faixas_n1_n2 = None
+        artistas_n1_n2, artistas_banzos, artistas_alertas_apoios = [], [], []
         # ------------------------------------------------------------------
         # DETALHAMENTO DAS ARMADURAS LONGITUDINAIS
         # ------------------------------------------------------------------
         # Detalhamento longitudinal: cores individuais e legenda fixa na área de desenho.
         grupos['Detalhamento longitudinal'] = []
         if hasattr(m, 'ap1') and hasattr(m, 'l') and hasattr(m, 'h'):
-            from .armaduras_longitudinais import propor_longitudinais
-            from .armaduras_banzos import propor_banzos
-
-            propostas = propor_longitudinais(m)
-            propostas_banzos = propor_banzos(m)
-            if ancoragem_automatica:
-                from .ancoragem_banzos import ancorar_banzos
-                propostas_banzos, self.diagnosticos_ancoragem_banzos = ancorar_banzos(
-                    m, propostas_banzos, boa_aderencia=boa_aderencia)
-            limite_x_esquerdo = float(m.ap1) / 2.0
+            detalhamento = Detalhamento(m)
+            self.detalhamento = detalhamento
+            limite_x_esquerdo = float(m.ap1)/2.0
             limite_x_direito = limite_x_esquerdo + float(m.l)
-            # Ancoragem de apoio é aplicada às faixas após a continuidade;
-            # propostas de banzo são tratadas mais adiante na atualização.
-            propostas_banzos = _modular_armaduras(
-                propostas_banzos, limite_x_esquerdo, limite_x_direito)
+            def calcular_detalhamento():
+                detalhamento.calcula_longitudinais(
+                    self.niveis_n1, self.niveis_n2,
+                    self.decalagem_cm if self._decalagem_manual else None,
+                    decalagem_automatica, ancoragem_automatica,
+                    ancoragem_apoios, boa_aderencia)
+                for nome in ('armaduras_longitudinais', 'armaduras_escalonadas',
+                             'armaduras_banzos', 'diagnosticos_ancoragem_apoios',
+                             'diagnosticos_ancoragem_banzos'):
+                    setattr(self, nome, getattr(detalhamento, nome))
+            calcular_detalhamento()
+            propostas = detalhamento.armaduras_longitudinais
+            propostas_banzos = detalhamento.armaduras_banzos
             artistas_banzos = []
             anotacoes_banzos = {}
             todas = [*propostas, *propostas_banzos]
@@ -1830,7 +2478,6 @@ class Visualizacao:
             artistas_alertas_apoios = []
 
             def atualizar_faixas_n1_n2():
-                from .escalonamento_n1_n2 import propor_escalonamento, continuidade_nos_furos
                 for artista in artistas_n1_n2:
                     artista.remove()
                     if artista in grupos['Detalhamento longitudinal']:
@@ -1841,59 +2488,14 @@ class Visualizacao:
                     if artista in grupos['Detalhamento longitudinal']:
                         grupos['Detalhamento longitudinal'].remove(artista)
                 artistas_alertas_apoios.clear()
-                faixas = propor_escalonamento(
-                    m, niveis_n1=self.niveis_n1, niveis_n2=self.niveis_n2,
-                    decalagem_cm=(self.decalagem_cm if self._decalagem_manual
-                                  else None),
-                    decalagem_automatica=decalagem_automatica,
-                    ancoragem_automatica=ancoragem_automatica,
-                    boa_aderencia=boa_aderencia)
-                faixas, areas_continuas = continuidade_nos_furos(m, faixas)
-                if ancoragem_automatica and ancoragem_apoios:
-                    from .ancoragem_apoios import ancorar_nos_apoios
-                    faixas, self.diagnosticos_ancoragem_apoios = ancorar_nos_apoios(
-                        m, faixas, boa_aderencia=boa_aderencia)
-                else:
-                    self.diagnosticos_ancoragem_apoios = []
-                # Permite prolongamento até as faces externas dos apoios.
-                # Se a modulação não couber, a rotina sinaliza insuficiência.
-                # As barras retas podem entrar nos apoios, mas devem respeitar
-                # o cobrimento na face externa de cada pilar.
-                cobrimento_apoio = float(getattr(m, 'cob', 0.0))
-                # O vão l é livre entre faces internas dos pilares.
-                # A ancoragem parte dessas faces, não dos nós centrais.
-                limite_mod_esq = (limite_x_esquerdo - float(m.ap1)
-                                  + cobrimento_apoio
-                                  if ancoragem_automatica and ancoragem_apoios
-                                  else limite_x_esquerdo)
-                limite_mod_dir = (limite_x_direito + float(m.ap2)
-                                  - cobrimento_apoio
-                                  if ancoragem_automatica and ancoragem_apoios
-                                  else limite_x_direito)
-                faixas = _modular_armaduras(
-                    faixas, limite_mod_esq, limite_mod_dir)
-                self.armaduras_escalonadas = faixas
-                # Redimensiona apenas os complementos dos banzos externos,
-                # descontando a armadura N1/N2 que atravessa cada furo.
-                novos_banzos = propor_banzos(
-                    m, areas_continuas_por_furo=areas_continuas)
-                if ancoragem_automatica:
-                    from .ancoragem_banzos import ancorar_banzos
-                    novos_banzos, self.diagnosticos_ancoragem_banzos = ancorar_banzos(
-                        m, novos_banzos, boa_aderencia=boa_aderencia)
+                calcular_detalhamento()
+                faixas = detalhamento.armaduras_escalonadas
+                novos_banzos = detalhamento.armaduras_banzos
                 for artista in artistas_banzos:
                     artista.remove()
                     if artista in grupos['Detalhamento longitudinal']:
                         grupos['Detalhamento longitudinal'].remove(artista)
                 artistas_banzos.clear()
-                if ancoragem_automatica and ancoragem_apoios:
-                    novos_banzos, diagnosticos_banzos_apoios = ancorar_nos_apoios(
-                        m, novos_banzos, boa_aderencia=boa_aderencia)
-                    self.diagnosticos_ancoragem_apoios.extend(diagnosticos_banzos_apoios)
-                novos_banzos = _modular_armaduras(
-                    novos_banzos, limite_mod_esq, limite_mod_dir)
-                self.armaduras_banzos = novos_banzos
-
                 # Diagnóstico explícito: a rotina anterior apenas armazenava
                 # resultados, sem apresentar avisos no terminal ou no gráfico.
                 if ancoragem_automatica and ancoragem_apoios:
@@ -2134,17 +2736,32 @@ class Visualizacao:
                 grupos['Detalhamento longitudinal'].append(anot)
                 anotacoes_banzos[proposta.posicao] = anot
 
+        return atualizar_faixas_n1_n2, artistas_n1_n2, artistas_banzos, artistas_alertas_apoios
+
+    def _desenhar_detalhamento_transversal(self, ax, m, grupos:dict) -> None:
+        """
+        Representa os estribos e suas legendas.
+
+        Args:
+
+            ax: eixos Matplotlib
+            m: modelo de viga
+            grupos: coleções de artistas gráficos
+        """
+
+        import numpy as np
+
         # ------------------------------------------------------------------
         # DETALHAMENTO DAS ARMADURAS TRANSVERSAIS
         # ------------------------------------------------------------------
         # Estribos em seção cheia e nos banzos, com relação à direita.
         grupos['Detalhamento transversal'] = []
         if hasattr(m, 'ap1') and hasattr(m, 'l') and (hasattr(m, 'furos') or hasattr(m, 'lf')):
-            from .armaduras_transversais import propor_transversais
-            from .armaduras_estribos_banzos import propor_estribos_banzos
-            propostas_estribos = propor_transversais(m)
-            propostas_banzos_estribos = propor_estribos_banzos(
-                m, primeira_posicao=len(propostas_estribos) + 1)
+            if not hasattr(self, 'detalhamento') or self.detalhamento.modelo is not m:
+                self.detalhamento = Detalhamento(m)
+            self.detalhamento.calcula_transversais()
+            propostas_estribos = self.detalhamento.armaduras_transversais
+            propostas_banzos_estribos = self.detalhamento.armaduras_estribos_banzos
             todos_estribos = [*propostas_estribos, *propostas_banzos_estribos]
             h = float(m.h)
             cobrimento = min(3.5, h * 0.15)
@@ -2214,420 +2831,6 @@ class Visualizacao:
             self.armaduras_transversais = propostas_estribos
             self.armaduras_estribos_banzos = propostas_banzos_estribos
 
-        grupos['Geometria da viga'] = geometria_viga
-
-        # ------------------------------------------------------------------
-        # CONFIGURAÇÃO DE VISIBILIDADE E CONTROLES
-        # ------------------------------------------------------------------
-        # Os rótulos numéricos são controlados por uma única opção "Valores".
-        # As coleções de artistas continuam separadas internamente.
-        estados = {
-            'Geometria da viga': False,
-            'Modelo estrutural': True,
-            'Nós': True,
-            'Números dos nós': mostrar_nos,
-            'Números das barras': mostrar_barras,
-            'Apoios': mostrar_apoios if estados_iniciais is None else None,
-            'Cargas distribuídas': True,
-            'Forças nodais': True,
-            'Momentos nodais': True,
-            'Deformada': False,
-            'Momento fletor': False,
-            'Diagrama decalado': False,
-            'Esforço normal': False,
-            'Esforço cortante': False,
-            'Armadura longitudinal': False,
-            'Detalhamento longitudinal': False,
-            'Detalhamento transversal': False,
-            'Armadura transversal': False,
-            'Valores': False,
-        }
-        # Relaciona os rótulos da interface aos grupos de artistas internos.
-        # Os dois diagramas de armadura têm nomes distintos do detalhamento.
-        nomes_internos_checkbox = {
-            'Esforço Normal': 'Esforço normal',
-            'Diagrama As longitudinal': 'Armadura longitudinal',
-            'Diagrama As transversal': 'Armadura transversal',
-            'Armadura longitudinal': 'Detalhamento longitudinal',
-            'Armadura transversal': 'Detalhamento transversal',
-        }
-
-        # Ao reconstruir a figura, preserva os estados sem acionar callbacks.
-        if estados_iniciais is not None:
-            estados.update({chave: bool(valor) for chave, valor in
-                            estados_iniciais.items() if chave in estados})
-
-        # Os estados fornecidos explicitamente têm prioridade sobre os padrões.
-        # A configuração antiga continua disponível para compatibilidade.
-        if checkbox_iniciais is not None:
-            if not isinstance(checkbox_iniciais, dict):
-                raise TypeError('checkbox_iniciais deve ser um dicionário.')
-
-            for rotulo, marcado in checkbox_iniciais.items():
-                nome = nomes_internos_checkbox.get(rotulo, rotulo)
-                if nome not in estados:
-                    raise ValueError(f'Checkbox desconhecido: {rotulo!r}.')
-                estados[nome] = bool(marcado)
-
-        # Configuração simplificada: parâmetros booleanos da chamada.
-        # None significa que o estado padrão (ou restaurado) é preservado.
-        opcoes_simples = {
-            # Geometria, modelo e identificação dos elementos.
-            'Geometria da viga': mostrar_geometria,
-            'Modelo estrutural': mostrar_modelo,
-            'Nós': mostrar_pontos_nos,
-            'Números dos nós': mostrar_numeros_nos,
-            'Números das barras': mostrar_numeros_barras,
-            'Apoios': mostrar_apoios,
-
-            # Carregamentos aplicados ao modelo.
-            'Cargas distribuídas': mostrar_cargas_distribuidas,
-            'Forças nodais': mostrar_forcas_nodais,
-            'Momentos nodais': mostrar_momentos_nodais,
-
-            # Resultados da análise estrutural.
-            'Deformada': mostrar_deformada,
-            'Momento fletor': mostrar_momento,
-            'Diagrama decalado': mostrar_diagrama_decalado,
-            'Esforço normal': mostrar_normal,
-            'Esforço cortante': mostrar_cortante,
-
-            # Diagramas de armadura e detalhamentos.
-            'Armadura longitudinal': mostrar_diagrama_as_longitudinal,
-            'Armadura transversal': mostrar_diagrama_as_transversal,
-            'Detalhamento longitudinal': mostrar_armadura_longitudinal,
-            'Detalhamento transversal': mostrar_armadura_transversal,
-            'Valores': mostrar_valores,
-        }
-
-        for nome, marcado in opcoes_simples.items():
-            if marcado is not None:
-                estados[nome] = bool(marcado)
-
-        if mostrar_armaduras is not None:
-            estados['Detalhamento longitudinal'] = bool(mostrar_armaduras)
-            estados['Detalhamento transversal'] = bool(mostrar_armaduras)
-
-        # O nome curto tem prioridade quando os dois forem informados.
-        if mostrar_escalas is not None:
-            mostrar_controles_escala = bool(mostrar_escalas)
-
-        grupos['Deformada'] = linhas_deformada
-        # Inicialização: artistas não controlados diretamente ficam ocultos.
-        for nome, artistas in grupos.items():
-            visivel = estados.get(nome, False)
-            for artista in artistas:
-                artista.set_visible(visivel)
-
-        margem_x = max(dx * 0.025, escala * 0.015)
-        margem_y = max(dy * 0.15, escala * 0.065)
-        # Reserva espaço para as pistas externas, inclusive após alternar níveis.
-        if hasattr(m, 'h') and hasattr(m, 'ap1'):
-            margem_pistas = max(38.0, float(m.h) * 0.48) + 5 * max(32.0, float(m.h) * 0.40)
-            ymin = min(ymin, -float(m.h) / 2 - margem_pistas)
-            ymax = max(ymax, float(m.h) / 2 + margem_pistas)
-        limites = ((xmin-margem_x, xmax+margem_x),
-                   (ymin-margem_y, ymax+margem_y))
-        ax.set_xlim(*limites[0])
-        ax.set_ylim(*limites[1])
-        ax.set_aspect('equal', adjustable='datalim')
-        ax.set_xlabel('x (unidade do modelo)')
-        ax.set_ylabel('y (unidade do modelo)')
-        ax.set_title('Modelo estrutural — geometria e apoios')
-        ax.grid(False)
-
-        # Zoom com a roda do mouse, centrado na posição do cursor.
-        # Funciona apenas sobre a área do gráfico, não sobre os controles.
-        def zoom_scroll(event):
-            if event.inaxes is not ax or event.xdata is None or event.ydata is None:
-                return
-            if event.button == 'up':
-                fator = 1.0 / 1.2  # Aproximar.
-            elif event.button == 'down':
-                fator = 1.2        # Afastar.
-            else:
-                return
-
-            x0, x1 = ax.get_xlim()
-            y0, y1 = ax.get_ylim()
-            xc, yc = float(event.xdata), float(event.ydata)
-            # Mantém o ponto sob o cursor na mesma posição relativa.
-            novo_x0 = xc - (xc - x0) * fator
-            novo_x1 = xc + (x1 - xc) * fator
-            novo_y0 = yc - (yc - y0) * fator
-            novo_y1 = yc + (y1 - yc) * fator
-            # Evita limites degenerados em aproximações extremas.
-            if abs(novo_x1 - novo_x0) < 1e-9 or abs(novo_y1 - novo_y0) < 1e-9:
-                return
-            ax.set_xlim(novo_x0, novo_x1)
-            ax.set_ylim(novo_y0, novo_y1)
-            fig.canvas.draw_idle()
-
-        # Guarda a referência à conexão para permitir desconexão futura.
-        self._zoom_scroll_cid = fig.canvas.mpl_connect('scroll_event', zoom_scroll)
-
-        if controles:
-            area = fig.add_axes([.79, .34, .20, .63])
-            area.set_title('Exibir', fontsize=10, loc='left')
-            nomes = [
-                'Geometria da viga', 'Modelo estrutural', 'Nós', 'Números dos nós',
-                'Números das barras', 'Apoios', 'Cargas distribuídas',
-                'Forças nodais', 'Momentos nodais', 'Deformada',
-                'Momento fletor', 'Diagrama decalado',
-                'Esforço Normal', 'Esforço cortante',
-                'Diagrama As longitudinal', 'Diagrama As transversal',
-                'Armadura longitudinal', 'Armadura transversal', 'Valores',
-            ]
-            nome_interno = nomes_internos_checkbox
-            # Ícones quadrados de 12 pt (Matplotlib >= 3.7).
-            # O parâmetro `s` corresponde à área em pontos quadrados.
-            checks = CheckButtons(
-                area, nomes, [estados[nome_interno.get(n, n)] for n in nomes],
-                frame_props={'s': 12**2, 'linewidth': 1.4},
-                check_props={'s': 12**2, 'linewidth': 1.8},
-            )
-            for spine in area.spines.values():
-                spine.set_visible(False)
-
-            def atualizar_valores():
-                """Exibe valores somente dos diagramas ativos."""
-                mostrar = estados['Valores']
-                momento_ativo = mostrar and estados['Momento fletor']
-                for artista in grupos['Valores dos momentos']:
-                    artista.set_visible(momento_ativo)
-                # Os extremos por trecho já fazem parte dos valores comuns;
-                # não duplicar os rótulos globais do momento.
-                for artista in grupos['Extremos do momento']:
-                    artista.set_visible(False)
-                for tipo, info in diagramas_nv.items():
-                    ativo = mostrar and estados[tipo]
-                    for artista in grupos[info['nome_valores']]:
-                        artista.set_visible(ativo)
-                for tipo, info in diagramas_armadura.items():
-                    ativo = mostrar and estados[tipo]
-                    for artista in grupos[info['nome_valores']]:
-                        artista.set_visible(ativo)
-
-            # Associa cada diagrama ao eixo do seu controle de escala.
-            # Os eixos são criados adiante, mas o callback já pode consultar
-            # este dicionário quando o usuário alternar um checkbox.
-            eixos_escalas = {}
-            controles_escalonamento = []
-
-            def atualizar_visibilidade_escalas():
-                """Mostra apenas as escalas dos diagramas habilitados."""
-                for nome_diagrama, eixo_escala in eixos_escalas.items():
-                    eixo_escala.set_visible(bool(estados[nome_diagrama]))
-
-            def atualizar_visibilidade_escalonamento():
-                """Mostra os controles N1/N2 apenas com a armadura longitudinal."""
-                visivel = bool(estados['Detalhamento longitudinal'])
-                for artista in controles_escalonamento:
-                    artista.set_visible(visivel)
-
-            def alternar(rotulo):
-                nome = nome_interno.get(rotulo, rotulo)
-                estados[nome] = not estados[nome]
-                if nome != 'Valores':
-                    for artista in grupos[nome]:
-                        artista.set_visible(estados[nome])
-                # Ao ativar diagramas, oculta as cargas para evitar sobreposição.
-                if (nome in ('Momento fletor', 'Diagrama decalado',
-                             'Esforço normal',
-                             'Esforço cortante', 'Armadura longitudinal',
-                             'Armadura transversal') and estados[nome]
-                        and estados['Cargas distribuídas']):
-                    checks.set_active(nomes.index('Cargas distribuídas'))
-                atualizar_valores()
-                atualizar_visibilidade_escalas()
-                atualizar_visibilidade_escalonamento()
-                fig.canvas.draw_idle()
-
-            checks.on_clicked(alternar)
-            # Os artistas de rótulos são criados ocultos. Ao reconstruir a
-            # figura após trocar a combinação de esforços, restaura também
-            # sua visibilidade conforme os checkboxes preservados, sem
-            # precisar clicar novamente em "Valores".
-            atualizar_valores()
-            area_reset = fig.add_axes([.80, .265, .17, .055])
-            reset = Button(area_reset, 'Restaurar vista')
-
-            def restaurar(_):
-                ax.set_xlim(*limites[0])
-                ax.set_ylim(*limites[1])
-                fig.canvas.draw_idle()
-
-            reset.on_clicked(restaurar)
-
-            self._controles = [checks, reset]
-
-            # ------------------------------------------------------------
-            # ESCALONAMENTO N1/N2 — CONTROLES NA ÁREA DE PLOTAGEM
-            # ------------------------------------------------------------
-            # Os sliders ficam fixos no canto superior esquerdo dos eixos.
-            # Suas coordenadas são relativas à área de plotagem, de modo que
-            # o posicionamento não depende dos limites ou do zoom da viga.
-            if hasattr(m, 'ap1') and hasattr(m, 'l') and hasattr(m, 'h'):
-                area_n1 = ax.inset_axes(
-                    [.105, .925, .225, .025],
-                    transform=ax.transAxes,
-                    zorder=21,
-                )
-                area_n2 = ax.inset_axes(
-                    [.105, .865, .225, .025],
-                    transform=ax.transAxes,
-                    zorder=21,
-                )
-
-                for area_escalonamento in (area_n1, area_n2):
-                    area_escalonamento.set_facecolor((1, 1, 1, .92))
-
-                controle_n1 = Slider(
-                    area_n1, 'N1', valmin=0, valmax=3,
-                    valinit=self.niveis_n1, valstep=1, valfmt='%d',
-                )
-                controle_n2 = Slider(
-                    area_n2, 'N2', valmin=0, valmax=3,
-                    valinit=self.niveis_n2, valstep=1, valfmt='%d',
-                )
-
-                titulo_escalonamento = ax.text(
-                    .015, .985, 'Escalonamento N1 / N2',
-                    transform=ax.transAxes, ha='left', va='top',
-                    fontsize=9, fontweight='bold', zorder=22,
-                    bbox=dict(facecolor='white', edgecolor='none', alpha=.85),
-                )
-
-                def alterar_escalonamento(_):
-                    """Atualiza as faixas de armadura após alterar um nível."""
-                    self.niveis_n1 = int(controle_n1.val)
-                    self.niveis_n2 = int(controle_n2.val)
-
-                    atualizar_faixas_n1_n2()
-
-                    visivel = estados['Detalhamento longitudinal']
-                    for artista in (*artistas_n1_n2, *artistas_banzos,
-                                    *artistas_alertas_apoios):
-                        artista.set_visible(visivel)
-
-                    fig.canvas.draw_idle()
-
-                controle_n1.on_changed(alterar_escalonamento)
-                controle_n2.on_changed(alterar_escalonamento)
-                self._controles.extend((controle_n1, controle_n2))
-                controles_escalonamento.extend((area_n1, area_n2, titulo_escalonamento))
-                atualizar_visibilidade_escalonamento()
-
-            if mostrar_controles_escala:
-                area_escala_m = fig.add_axes([.82, .215, .14, .020])
-                eixos_escalas['Momento fletor'] = area_escala_m
-                slider_m = Slider(area_escala_m, 'M', 0.0, 5.0,
-                                  valinit=1.0, valfmt='%.2f')
-                slider_m.on_changed(lambda fator: atualizar_momento(escala_momento * fator))
-                self._controles.append(slider_m)
-                # Sliders independentes dos esforços N e V.
-                for tipo, sigla, y_slider in (
-                    ('Esforço normal', 'N', 0.17),
-                    ('Esforço cortante', 'V', 0.125),
-                ):
-                    info = diagramas_nv[tipo]
-                    area_nv = fig.add_axes([.82, y_slider, .14, .020])
-                    eixos_escalas[tipo] = area_nv
-                    controle_nv = Slider(
-                        area_nv, sigla, 0.0,
-                        5.0,
-                        valinit=1.0, valfmt='%.2f'
-                    )
-                    controle_nv.on_changed(
-                        lambda fator, atualizar=info['atualizar'], base=info['fator']:
-                        atualizar(base * fator)
-                    )
-                    self._controles.append(controle_nv)
-
-
-
-                # Uma escala para ASL/ASL2 e outra para ASW_S.
-                for titulo, sigla, y_slider in (
-                    ('Armadura longitudinal', 'Asl', 0.100),
-                    ('Armadura transversal', 'Asw/s', 0.060),
-                ):
-                    info = diagramas_armadura[titulo]
-                    area_arm = fig.add_axes([.82, y_slider, .14, .014])
-                    eixos_escalas[titulo] = area_arm
-                    controle_arm = Slider(
-                        area_arm, sigla, 0.0,
-                        5.0,
-                        valinit=1.0, valfmt='%.2f'
-                    )
-                    controle_arm.on_changed(
-                        lambda fator, atualizar=info['atualizar'], base=info['fator']:
-                        atualizar(base * fator)
-                    )
-                    self._controles.append(controle_arm)
-
-                if linhas_deformada:
-                    # Controle de amplificação.
-                    area_slider = fig.add_axes([
-                        0.82, 0.019, 0.14, 0.014
-                    ])
-
-                    eixos_escalas['Deformada'] = area_slider
-                    slider = Slider(
-                        ax=area_slider,
-                        label="Def.",
-                        valmin=0.0,
-                        valmax=5.0,
-                        valinit=1.0,
-                        valfmt="%.2f"
-                    )
-
-                    slider.on_changed(lambda fator: atualizar_deformada(escala_auto * fator))
-
-                    self._controles.append(slider)
-
-                    # Informação sobre os deslocamentos calculados.
-                    no_max = max(
-                        nos,
-                        key=lambda no: np.hypot(
-                            *deslocamento_no(no)[:2]
-                        )
-                    )
-
-                    ux, uy, rz = deslocamento_no(no_max)
-
-                    texto_resultados = (
-                        f"Nó {no_max.num}\n"
-                        f"ux = {ux:.4e}\n"
-                        f"uy = {uy:.4e}\n"
-                        f"θz = {rz:.4e} rad"
-                    )
-
-                    fig.text(
-                        0.08, 0.010,
-                        texto_resultados,
-                        fontsize=8,
-                        va="bottom",
-                        family="monospace"
-                    )
-
-            # Respeita os estados iniciais dos checkboxes, inclusive quando
-            # nenhum diagrama estiver selecionado.
-            atualizar_visibilidade_escalas()
-
-            # Reaplica as escalas selecionadas pelo usuário após recriar
-            # os artistas. Não altera os estados dos checkboxes.
-            if escalas_iniciais:
-                for controle in self._controles:
-                    if isinstance(controle, Slider):
-                        rotulo = controle.label.get_text()
-                        if rotulo in escalas_iniciais:
-                            valor = float(escalas_iniciais[rotulo])
-                            if controle.valmin <= valor <= controle.valmax:
-                                controle.set_val(valor)
-
-        return fig, ax
-
-
     def desenhar_deformada(self, ax=None, escala_inicial=None,
                           pontos_por_barra=30):
         """
@@ -2685,67 +2888,12 @@ class Visualizacao:
         escala_max = max(escala_inicial * 5.0, 1.0)
         linhas = []
 
-        def coordenadas_deformadas(barra, fator):
-            xi, yi = barra.noi.x, barra.noi.y
-            xj, yj = barra.noj.x, barra.noj.y
+        dados_deformada = self.modelo.portico.calcula_deformada(pontos_por_barra)
 
-            dx, dy = xj - xi, yj - yi
-            L = np.hypot(dx, dy)
-
-            if L <= 0:
-                raise ValueError("Barra com comprimento nulo.")
-
-            c, s = dx / L, dy / L
-
-            def deslocamentos(no):
-                i = 3 * (no.num - 1)
-                return u[i:i + 3]
-
-            ui = deslocamentos(barra.noi)
-            uj = deslocamentos(barra.noj)
-
-            # Transformação global -> local.
-            ui_local = np.array([
-                c * ui[0] + s * ui[1],
-                -s * ui[0] + c * ui[1],
-                ui[2]
-            ])
-            uj_local = np.array([
-                c * uj[0] + s * uj[1],
-                -s * uj[0] + c * uj[1],
-                uj[2]
-            ])
-
-            u1, v1, t1 = ui_local
-            u2, v2, t2 = uj_local
-
-            r = np.linspace(0.0, 1.0, pontos_por_barra)
-
-            # Interpolação axial linear.
-            ua = (1.0 - r) * u1 + r * u2
-
-            # Funções de forma de Hermite.
-            H1 = 1 - 3*r**2 + 2*r**3
-            H2 = L * (r - 2*r**2 + r**3)
-            H3 = 3*r**2 - 2*r**3
-            H4 = L * (-r**2 + r**3)
-
-            va = H1*v1 + H2*t1 + H3*v2 + H4*t2
-
-            # Coordenadas locais deformadas.
-            xl = L*r + fator*ua
-            yl = fator*va
-
-            # Transformação local -> global.
-            x = xi + c*xl - s*yl
-            y = yi + s*xl + c*yl
-
-            return x, y
-
-        for barra in barras:
-            x, y = coordenadas_deformadas(barra, escala_inicial)
+        for barra, coordenadas, deslocamentos in dados_deformada:
+            pontos = coordenadas + escala_inicial*deslocamentos
             linha, = ax.plot(
-                x, y,
+                pontos[:, 0], pontos[:, 1],
                 color="crimson",
                 linewidth=2.0,
                 zorder=5
@@ -2767,9 +2915,10 @@ class Visualizacao:
         )
 
         def atualizar(fator):
-            for barra, linha in zip(barras, linhas):
-                x, y = coordenadas_deformadas(barra, fator)
-                linha.set_data(x, y)
+            for linha, dados in zip(linhas, dados_deformada):
+                barra, coordenadas, deslocamentos = dados
+                pontos = self._coordenadas_deformadas(coordenadas, deslocamentos, fator)
+                linha.set_data(pontos[:, 0], pontos[:, 1])
 
             fig.canvas.draw_idle()
 
