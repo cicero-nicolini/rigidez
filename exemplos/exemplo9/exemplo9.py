@@ -164,5 +164,63 @@ viga.calcula_vetor_ASL()
 print(viga.ASL2)
 print(viga.ASL)
 
+print("#########################################################################################################")
+print("Teste TQS")
+print("#########################################################################################################")
+
+#flexão simples, armadura dupla e concreto grupo 1.
+
+secao = Secao("viga", 20, 60, concreto.Eci, d = 54, d_linha = 5)
+
+# Definição dos materiais para uma seção de concreto armado
+concreto = Concreto(20)
+aco = Aco(500, 500)
+
+# Definição da barra para obtencao de resultados
+viga = Barra(1, no1, no2, secao, concreto, aco)
+
+# Esforços para teste
+viga.fl[2] = 30000.0
+viga.fl[5] = 30000.0
+
+viga.fl[0] = 0.0
+viga.fl[3] = 0.0
+
+# Passando esforços para metodo do objeto barra que calcula armadura e armazena no vetor ASL e ASL2
+viga.calcula_vetor_ASL()
+
+# Visualização de resultados do objeto barra
+print(viga.ASL2)
+print(viga.ASL)
+
+print("#########################################################################################################")
+print("Teste TQS-2")
+print("#########################################################################################################")
+
+#flexão simples, armadura dupla e concreto grupo 2. Mesmos dados do exemplo 1, apenas fck mudou para 90
+
+secao = Secao("viga", 20, 60, concreto.Eci, d = 54, d_linha = 5)
+
+# Definição dos materiais para uma seção de concreto armado
+concreto = Concreto(90)
+aco = Aco(500, 500)
+
+# Definição da barra para obtencao de resultados
+viga = Barra(1, no1, no2, secao, concreto, aco)
+
+# Esforços para teste
+viga.fl[2] = 35000.0
+viga.fl[5] = 35000.0
+
+viga.fl[0] = 0.0
+viga.fl[3] = 0.0
+
+# Passando esforços para metodo do objeto barra que calcula armadura e armazena no vetor ASL e ASL2
+viga.calcula_vetor_ASL()
+
+# Visualização de resultados do objeto barra
+print(viga.ASL2)
+print(viga.ASL)
+
 
 

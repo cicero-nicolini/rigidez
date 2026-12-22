@@ -291,6 +291,7 @@ class Barra:
                     self.ASL2[i] = (Md[i] - Rcc*z)/(σ2*(self.secao.d-self.secao.d_linha))
                     self.ASL[i] = (Rcc + self.ASL2[i]*σ2)/self.aco.fyd
                     self.ASL[i] = max(self.ASL[i], ASL_min)
+                    print(self.x[i], self.ASL2[i], self.ASL[i])
 
             if N[0] < 0 and N[1] > 0:
             #if n > 0:
@@ -325,6 +326,7 @@ class Barra:
                         # Calculo da área de aço armadura 1
                         self.ASL[i] = (Nd[i] + Rcc)/self.aco.fyd
                         self.ASL[i] = max(self.ASL[i], ASL_min)
+                
                     else:
                         # armadura dupla
 
@@ -343,6 +345,7 @@ class Barra:
                         self.ASL2[i] = (Nd[i]*e1 - Mdlim)/(σ2*(self.secao.d-self.secao.d_linha))
                         self.ASL[i] = (Nd[i] + self.ASL2[i]*σ2 + Rcc)/(self.aco.fyd)
                         self.ASL[i] = max(self.ASL[i], ASL_min)
+                 
                 else:
                     # Flexo-tração com pequena excentricidade (domínio 1)
                     
@@ -354,6 +357,7 @@ class Barra:
                     self.ASL2[i] = (Nd[i]*e1)/(σ2*(self.secao.d-self.secao.d_linha))
                     self.ASL[i] = (Nd[i]*e2)/(σ1*(self.secao.d-self.secao.d_linha))
                     self.ASL[i] = max(self.ASL[i], ASL_min)
+             
 
             if N[0] > 0 and N[1] < 0:
             #if n < 0:
@@ -398,6 +402,7 @@ class Barra:
                             Rcc = self.concreto.αc*self.concreto.ηc*self.concreto.fcd*self.secao.b*self.concreto.λ*self.x[i]
                             self.ASL[i] = (Rcc-Nd[i])/self.aco.fyd
                             self.ASL[i] = max(self.ASL[i], ASL_min)
+                       
                         else:
                             # armadura dupla
                             
@@ -410,6 +415,7 @@ class Barra:
                             self.ASL2[i] = (Nd[i]*e1 - Mdlim)/(σ2*(self.secao.d-self.secao.d_linha))
                             self.ASL[i] = (self.concreto.αc*self.concreto.ηc*self.concreto.fcd*self.secao.b*self.concreto.λ*xlim - Nd[i] + self.ASL2[i]*σ2)/self.aco.fyd
                             self.ASL[i] = max(self.ASL[i], ASL_min)
+                       
                     else:
                         e2_pc = self.concreto.αc*self.concreto.ηc*self.concreto.fcd*self.secao.b*self.secao.h*(0.5*self.secao.h-self.secao.d_linha)/Nd[i]
                         
@@ -439,6 +445,7 @@ class Barra:
                                 σ2 = self.aco.fyd
                             self.ASL2[i] = (Nd[i] - Rcc)/σ2
                             self.ASL[i] = ASL_min
+                           
                         else:
                             # compressão composta
                             
@@ -452,4 +459,5 @@ class Barra:
                             self.ASL2[i] = (Nd[i]*e1 - self.concreto.αc*self.concreto.ηc*self.concreto.fcd*self.secao.b*self.secao.h*(self.secao.d - self.secao.h*0.5))/(σ2*(self.secao.d-self.secao.d_linha))
                             self.ASL[i] = (Nd[i]*e2 - self.concreto.αc*self.concreto.ηc*self.concreto.fcd*self.secao.b*self.secao.h*(self.secao.h*0.5-self.secao.d_linha))/(σ1*(self.secao.d-self.secao.d_linha))
                             self.ASL[i] = max(self.ASL[i], ASL_min)
+                           
        
