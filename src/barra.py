@@ -291,7 +291,6 @@ class Barra:
                     self.ASL2[i] = (Md[i] - Rcc*z)/(σ2*(self.secao.d-self.secao.d_linha))
                     self.ASL[i] = (Rcc + self.ASL2[i]*σ2)/self.aco.fyd
                     self.ASL[i] = max(self.ASL[i], ASL_min)
-                    print(self.x[i], self.ASL2[i], self.ASL[i])
 
             if N[0] < 0 and N[1] > 0:
             #if n > 0:
