@@ -47,28 +47,28 @@ viga.calcula_vetor_ASW_S()
 print(viga.ASW_S)
 
 print("#########################################################################################################")
-print("TQS")
+print("Teste - pg. 323 - ABNT NBR 6118-2014 - Comentários e Exemplos de Aplicação)")
 print("#########################################################################################################")
 
-# estribos a 45, modelo 1 - Masuero
+# estribos a 90, modelo I
 
 # Definição dos nós
 no1 = No(1,0.0,75.0)
 no2 = No(2,100.0,75.0)
 
 # Definição dos materiais para uma seção de concreto armado
-concreto = Concreto(30)
+concreto = Concreto(25)
 aco = Aco(500, 500)
 
 # Definição da seção transversal
-secao = Secao("viga", 20, 45, concreto.Eci, d = 40, d_linha = 5)
+secao = Secao("viga", 20, 80, concreto.Eci, d = 72, d_linha = 5)
 
 # Definição da barra para obtencao de resultados
-viga = Barra(1, no1, no2, secao, concreto, aco, 1, 45.0, 45.0)
+viga = Barra(1, no1, no2, secao, concreto, aco, 1, 90.0)
 
 # Esforços para teste
-viga.fl[1] = 100.0
-viga.fl[4] = 100.0
+viga.fl[1] = 200
+viga.fl[4] = 200
 
 viga.fl[2] = 0.0
 viga.fl[5] = 0.0
@@ -83,28 +83,64 @@ viga.calcula_vetor_ASW_S()
 print(viga.ASW_S)
 
 print("#########################################################################################################")
-print("TQS-2")
+print("Teste - pg. 159 - Porto e Fernandes - 2015 - Curso básico de Concreto Armado)")
 print("#########################################################################################################")
 
-# estribos a 90, modelo 1 - Masuero
+# estribos a 90, modelo I
 
 # Definição dos nós
 no1 = No(1,0.0,75.0)
 no2 = No(2,100.0,75.0)
 
 # Definição dos materiais para uma seção de concreto armado
-concreto = Concreto(70)
+concreto = Concreto(30)
 aco = Aco(500, 500)
 
 # Definição da seção transversal
-secao = Secao("viga", 20, 45, concreto.Eci, d = 40, d_linha = 5)
+secao = Secao("viga", 20, 50, concreto.Eci, d = 45, d_linha = 5)
 
 # Definição da barra para obtencao de resultados
-viga = Barra(1, no1, no2, secao, concreto, aco, 1, 90.0, 45.0)
+viga = Barra(1, no1, no2, secao, concreto, aco, 1, 90.0)
 
 # Esforços para teste
-viga.fl[1] = 100.0
-viga.fl[4] = 100.0
+viga.fl[1] = 22.5
+viga.fl[4] = 22.5
+
+viga.fl[2] = 0.0
+viga.fl[5] = 0.0
+
+viga.fl[0] = 0.0
+viga.fl[3] = 0.0
+
+# Passando esforços e parâmetros para metodo do objeto barra que calcula estribos e armazena no vetor ASW_S
+viga.calcula_vetor_ASW_S()
+
+# Visualização de resultados da area de estribo do objeto barra
+print(viga.ASW_S)
+
+print("#########################################################################################################")
+print("Teste - TQS)")
+print("#########################################################################################################")
+
+# estribos a 90, modelo I, concreto grupo II
+
+# Definição dos nós
+no1 = No(1,0.0,75.0)
+no2 = No(2,100.0,75.0)
+
+# Definição dos materiais para uma seção de concreto armado
+concreto = Concreto(60)
+aco = Aco(500, 500)
+
+# Definição da seção transversal
+secao = Secao("viga", 20, 50, concreto.Eci, d = 45, d_linha = 5)
+
+# Definição da barra para obtencao de resultados
+viga = Barra(1, no1, no2, secao, concreto, aco, 1, 90.0)
+
+# Esforços para teste
+viga.fl[1] = 150.0
+viga.fl[4] = 150.0
 
 viga.fl[2] = 0.0
 viga.fl[5] = 0.0
