@@ -214,7 +214,7 @@ class Barra:
                         Vc = 0
                     else:
                         Vc = Vc1
-
+  
                     Vsw = Vsd[i] - Vc
                     if Vsw < 0:
                         Vsw = 0

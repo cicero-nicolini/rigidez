@@ -11,10 +11,10 @@ from src.secao import Secao
 from src.barra import Barra
 
 print("#########################################################################################################")
-print("Exemplo 1 - b) aula sobre dimensionamento ao cortante - modelo 2")
+print("Exemplo 1 - f) aula sobre dimensionamento ao cortante - modelo 2")
 print("#########################################################################################################")
 
-# estribos a 90, modelo II - Masuero
+# estribos a 45, modelo II - Masuero
 
 # Definição dos nós
 no1 = No(1,0.0,75.0)
@@ -28,11 +28,11 @@ aco = Aco(500, 500)
 secao = Secao("viga", 18, 45, concreto.Eci, d = 40, d_linha = 5)
 
 # Definição da barra para obtencao de resultados
-viga = Barra(1, no1, no2, secao, concreto, aco, 2, 90.0, 45.0)
+viga = Barra(1, no1, no2, secao, concreto, aco, 2, 45.0, 30.0)
 
 # Esforços para teste
-viga.fl[1] = 105.0
-viga.fl[4] = 105.0
+viga.fl[1] = 270.0
+viga.fl[4] = 270.0
 
 viga.fl[2] = 0.0
 viga.fl[5] = 0.0
@@ -50,7 +50,7 @@ print("#########################################################################
 print("TQS")
 print("#########################################################################################################")
 
-# estribos a 45, modelo II - concreto grupo II - theta 30 - alpha 45
+# estribos a 45, modelo II - concreto grupo II - theta 30
 
 # Definição dos nós
 no1 = No(1,0.0,75.0)
@@ -64,7 +64,7 @@ aco = Aco(500, 500)
 secao = Secao("viga", 18, 45, concreto.Eci, d = 40, d_linha = 5)
 
 # Definição da barra para obtencao de resultados
-viga = Barra(1, no1, no2, secao, concreto, aco, 2, 45.0, 30.0)
+viga = Barra(1, no1, no2, secao, concreto, aco, 2, 90.0, 30.0)
 
 # Esforços para teste
 viga.fl[1] = 105.0
